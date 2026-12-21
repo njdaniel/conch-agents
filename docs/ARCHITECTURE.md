@@ -6,7 +6,7 @@ Sources are pinned: Conch at [`90e9dde`](https://github.com/njdaniel/conch/tree/
 
 ## 1. Summary
 
-Conch Agents is a **library that an agent application imports**. Python is the provisional choice; the Go vs Python benchmark in [#2](https://github.com/njdaniel/conch-agents/issues/2) must be finished and reviewed before the language is decided. The structure below doesn't depend on the answer, but the interface sketches and file names assume Python. It handles what every Conch agent has to get right: reading events, deciding whether it was addressed, answering at most once, calling a model within limits, and posting safely. The application supplies the behaviour.
+Conch Agents is a **library that an agent application imports**. Python is the provisional choice; the Go vs Python benchmark in [#2](https://github.com/njdaniel/conch-agents/issues/2) has [runtime results](benchmarks/go-vs-python.md) that support it, and the owner hasn't decided yet. The structure below doesn't depend on the answer, but the interface sketches and file names assume Python. It handles what every Conch agent has to get right: reading events, deciding whether it was addressed, answering at most once, calling a model within limits, and posting safely. The application supplies the behaviour.
 
 - It is not a server, daemon, broker or hosted service.
 - It adds nothing that Conch needs in order to run.

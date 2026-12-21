@@ -1,0 +1,25 @@
+2026-12-21T22:17:19Z
+Linux 7.0.11-76070011-generic x86_64
+CPU(s):                                  16
+Model name:                              AMD Ryzen 7 7700X 8-Core Processor
+CPU(s) scaling MHz:                      94%
+L3 cache:                                32 MiB (1 instance)
+Mem:           63162       25571       10606         419       32716       37591
+performance
+always [madvise] never
+go version go1.25.0 linux/amd64
+Python 3.14.6 (main, Jun 23 2026, 15:18:23) [Clang 22.1.3 ]
+GOGC/GOMEMLIMIT: defaults; Python GC: defaults, GIL build
+43381b310c152b7a35be37fde70ad5d1d6408c8b1f0f20595bdb6bbf065d2ee8  build/go-min
+6085a866b08db96fb7ad00686a5ba12e6d7c4ed849ecb2af3447822eafa0dfb4  build/go-real
+08a34818b2a9a5c22138bba52cee1dc42083771ef9a9a81fa453618f29811e58  build/mock
+42bf08569b58ea9209dcb18bf5d564cfcf38f9732ef1ebfddc6fc8c841e8ff44  worker-py/state_file.py
+76efa93c3ef76df541a3b9a033b60dfd64884601ed2d9f0947b9665bf388a054  worker-py/state_sqlite.py
+5f61257085d7bfbf9f567bf9476ebbe1c8bb5bab0b538db9bf73bdc3e370267d  worker-py/transport_httpx.py
+db1e4bca4f053f6f750e1f994d5e55c3baa0711d14fb228ca662da717d8bbf35  worker-py/transport_min.py
+21fd552d71767da00e63b372795701173ea2b29c65bfcb0180e062395f4ce399  worker-py/worker.py
+d88293cbae6144fa1cfe91429066f66e3e686ae72bb6094b33f351bad432e25d  worker-py/uv.lock
+8727989 build/go-min
+14864738 build/go-real
+3710661	build/venv-real/lib (packages only)
+105466641 Python runtime

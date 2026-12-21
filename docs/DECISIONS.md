@@ -6,7 +6,7 @@
 
 | # | Question | Recommendation |
 |---|---|---|
-| OD-1 | Language | **Not ready to decide.** Provisionally Python 3.12+, pending the benchmark in [#2](https://github.com/njdaniel/conch-agents/issues/2) |
+| OD-1 | Language | Python 3.12+. The [runtime benchmark](benchmarks/go-vs-python.md) supports it; the coding-agent productivity comparison in [#2](https://github.com/njdaniel/conch-agents/issues/2) hasn't been run |
 | OD-2 | Library, runtime or service | An in-process library |
 | OD-3 | License | MIT |
 | OD-4 | Boundary with `conch-bots` | Separate purposes, shared test vectors, no ADR-023 amendment now |
@@ -19,9 +19,9 @@
 | OD-11 | Distribution and repository settings | Tagged Git releases until 1.0; protect the default branch; enable private vulnerability reporting |
 | OD-12 | Which thread replies count as invoking an agent | Only threads whose first message invoked it; the wider rule is an explicit option, which RPG uses |
 
-### OD-1 Language: Python, provisionally
+### OD-1 Language: Python
 
-**Please don't approve this yet.** [#2](https://github.com/njdaniel/conch-agents/issues/2) requires a matched Go vs Python benchmark before the language is chosen, and it hasn't been run. What follows is the case apart from performance.
+The [runtime benchmark](benchmarks/go-vs-python.md) for [#2](https://github.com/njdaniel/conch-agents/issues/2) is done. Go uses about 11 times less memory per separate worker and has about 5 times more spare capacity. Neither matters at the expected scale: 100 realistic Python workers fit in 2.2 GiB, and Python adds about 3 ms to a 400 ms reply. **Still open:** #2 also asks for a coding-agent productivity comparison, which hasn't been run.
 
 The only application that needs this code today is written in Python. The Go worker that might have shared it isn't built, and ADR-023 places it in Conch's module with no new dependencies (N16). A Go library would start with no users.
 
@@ -40,7 +40,7 @@ The only application that needs this code today is written in Python. The Go wor
 | Shares Conch's types | No; checked by tests | Only by importing AGPL code | Partly | No |
 | License fit | MIT works for every consumer | Importing `pkg/schema` brings in AGPL terms | Good | Good |
 
-These are engineering judgements, not measurements. The CPU, memory and concurrency rows are what [#2](https://github.com/njdaniel/conch-agents/issues/2) has to test.
+These are engineering judgements. The CPU, memory and concurrency rows are now measured in the [report](benchmarks/go-vs-python.md).
 
 **What would change the recommendation.** Set before any results exist, so they can't be bent to fit:
 
@@ -48,6 +48,8 @@ These are engineering judgements, not measurements. The CPU, memory and concurre
 - Go, if Python's own overhead is a noticeable share of reply time once the model's delay is included.
 - Python, if both handle realistic loads comfortably, because reuse and RPG compatibility then decide it.
 - A hybrid only if a specific need justifies the extra process.
+
+**Result:** the third rule applies. The number of processes was never fixed. If you expect hundreds of separate workers on one small host, the first rule points to Go.
 
 **The cost of choosing Python:** two implementations of some rules, here and in `conch-bots`. Shared vectors (OD-4) are how they stay aligned. **Revisit if** a Go application appears that isn't `conch-bots`, or if single-binary installation becomes a requirement.
 
@@ -92,7 +94,7 @@ Several channels, cancellation, concurrent model calls, and later sockets and sc
 
 ### OD-8 Dependencies
 
-`httpx` is BSD-3-Clause, at 0.29.0, and RPG already uses it. It brings in `httpcore`, `anyio`, `certifi` and `idna`. It is still pre-1.0, so versions are pinned in the lockfile.
+`httpx` is BSD-3-Clause, at 0.29.0, and RPG already uses it. It brings in `httpcore`, `anyio`, `certifi` and `idna`. It is still pre-1.0, so versions are pinned in the lockfile. Declare `sniffio` (MIT or Apache-2.0) with it: without it, `httpcore` repeats a failed import on every request, which cost about a third of throughput in the [benchmark](benchmarks/go-vs-python.md).
 
 Not now:
 

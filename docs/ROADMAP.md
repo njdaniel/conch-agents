@@ -14,7 +14,7 @@
 
 ## Milestone 0: Decisions
 
-- **Deliverables:** this documentation (drafted), and the matched Go vs Python benchmark in [#2](https://github.com/njdaniel/conch-agents/issues/2) (**not started**).
+- **Deliverables:** this documentation (drafted), and the matched Go vs Python benchmark in [#2](https://github.com/njdaniel/conch-agents/issues/2) ([runtime results](benchmarks/go-vs-python.md) done; coding-agent productivity comparison **not run**).
 - **Accept when:** the benchmark is published and reviewed, the owner has answered OD-1 to OD-12, and the decisions are recorded as accepted or changed.
 - **Security gate:** independent review of the threat model.
 - **Tests:** every cited file exists at its pinned commit; diagrams render; both benchmark prototypes pass the same conformance checks before they are measured.

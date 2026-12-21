@@ -2,7 +2,7 @@
 
 A proposed library for building AI agents that take part in [Conch](https://github.com/njdaniel/conch), the self-hosted chat and voice platform.
 
-**Status: design.** Nothing is built or released. Python is the provisional choice, and a [Go vs Python benchmark](https://github.com/njdaniel/conch-agents/issues/2) comes before the decision. The architecture is waiting for owner approval, and the code examples in the documents are sketches.
+**Status: design.** Nothing is built or released. Python is the provisional choice, and the [runtime benchmark](docs/benchmarks/go-vs-python.md) supports it; the owner hasn't decided yet. The architecture is waiting for owner approval, and the code examples in the documents are sketches.
 
 ## What it is for
 
