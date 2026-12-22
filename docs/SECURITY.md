@@ -52,7 +52,7 @@ Until Conch offers a narrower path:
 ### T1. Prompt injection from chat and external data
 
 - **[Conch]** The manifest limits what any reply can do.
-- **[Framework]** Untrusted text enters a prompt only inside tags carrying a random per-request nonce, and lookalike tags are removed. Fixed safety rules come first and can't be configured away. Models get no tools in M1–M3. Output is text: `@` is neutralized, control and bidirectional characters are removed, and length is capped.
+- **[Framework]** Untrusted text, the person's request and all names included, enters a prompt only inside tags carrying a random per-request nonce, and lookalike tags are removed. The nonce is the control: the filter for lookalikes catches known disguises, not every one. Each message's text is indented, so it can't pose as another message. Fixed safety rules come first and can't be configured away. Operator text that contains such a tag is refused at start. Models get no tools in M1–M3. Output is text: `@` is neutralized, control and bidirectional characters are removed, and length is capped.
 - **[App]** Bind any Conch webhook in the agent's channels to an *agent* principal. A webhook can post as a [human principal](https://github.com/njdaniel/conch/blob/90e9dde220b517eb9ecb58e323320be0ae1c2399/docs/design/webhook-adapter.md), with no rate limit and nothing in the message to show it. Outside text, such as an issue title containing the agent's name, would then look like a person invoking it.
 - **[App]** Validate any structured output in code before using it. Never treat model text as a decision.
 - **Residual:** injection is contained, not solved. A participant can still steer what the agent says where they can talk to it.
@@ -61,11 +61,12 @@ Until Conch offers a narrower path:
 ### T2. Leakage across users, channels or communities
 
 - **[Conch]** Membership, whisper and guest visibility rules on every read.
-- **[Framework]** Context, claims and cursors are keyed by (instance, community, channel, audience), so one invocation can't draw on two scopes. RPG's current tables are keyed by channel name only, so its Go rewrite must widen the key ([ARCHITECTURE §5](ARCHITECTURE.md#5-interfaces)). Context is limited to what the invoker could see (rules below). Whispers and nets are ignored unless the application opts in, and replies keep the trigger's audience. One process holds one Conch credential.
+- **[Framework]** Context, claims and cursors are keyed by (instance, community, channel, audience), so one invocation can't draw on two scopes. RPG's current tables are keyed by channel name only, so its Go rewrite must widen the key ([ARCHITECTURE §5](ARCHITECTURE.md#5-interfaces)). Context is limited to what the invoker could see (rules below). A trigger in a net gets no context at all. Whispers and nets are ignored unless the application opts in, and replies keep the trigger's audience. One process holds one Conch credential.
 - **[Framework]** History bound, matching Conch's [own rule](https://github.com/njdaniel/conch/blob/90e9dde220b517eb9ecb58e323320be0ae1c2399/internal/server/store/audience.go):
   - a message counts by its **thread root's** id, so a new reply in an old thread stays hidden;
   - the bound applies to **any** member with `history_after`, not only current guests;
   - a guest with no bound sees nothing, so the context holds only the invoking message. Conch omits the field when it is zero, so a missing bound on a guest is never read as unlimited.
+  - recalled memory doesn't say how old its sources are, so for now a prompt holds it only if the asker has no bound.
 - **[App]** Filter memory by audience in the query, before the prompt, as RPG does. Never fetch broadly and ask the model to withhold.
 - **Residual:** membership can change between the check and the post. RPG documents this window; only a server-side gate closes it.
 - **Tests:** a unique sentinel in scope A never appears in any request built for scope B; the bound with an old thread, a converted guest and a guest without a bound; a renamed, recreated and moved channel; two communities that reuse the same channel and message ids.
