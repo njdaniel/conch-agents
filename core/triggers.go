@@ -14,7 +14,8 @@ const DefaultMaxAge = 10 * time.Minute
 // agent, or that replies in a thread whose first message did.
 type TriggerRules struct {
 	// CommandPrefix also invokes the agent, when a message is exactly this or
-	// starts with it and a space. Case matters. Empty means no prefix.
+	// starts with it and a space. Space around the message is ignored, and case
+	// matters. Empty means no prefix. One with space around it never matches.
 	CommandPrefix string
 	// MaxAge is DefaultMaxAge if zero. A negative one refuses everything.
 	MaxAge time.Duration
@@ -26,7 +27,11 @@ type TriggerRules struct {
 	Nets             bool
 	// MaxAgentTurns lets other agents invoke this one, and is the most agent
 	// messages there may be in a row, this agent's answer included. Below two,
-	// other agents are ignored. A row ends when a person speaks.
+	// other agents are ignored. A row ends when a person speaks, but not if that
+	// message is older than MaxAge.
+	//
+	// The cap is per thread: another agent can move to another thread where a
+	// person spoke recently and get a new count there. Limit the rate too.
 	MaxAgentTurns int
 }
 
@@ -40,10 +45,15 @@ type TriggerInput struct {
 	// Replied is State.RepliedInThread for the event's thread. Only
 	// TriggerRules.AnyRepliedThread uses it.
 	Replied bool
-	// Earlier is used only if the event's author is another agent. It is an
-	// unbroken run of the channel's messages up to the event, in any order,
-	// with this agent's own. If it is too short to show a person speaking, the
-	// event is ignored.
+	// Earlier is used only if the event's author is another agent. It must be
+	// every message of the channel from some point up to the event, with this
+	// agent's own, in any order. Starting too late is safe: without a person in
+	// it, the event is ignored.
+	//
+	// A gap is NOT safe, and Decide can't detect one. It hides agent messages,
+	// so a loop can pass the cap. Never add Root, or any message fetched
+	// separately, unless everything after it is here too. If a message couldn't
+	// be read, pass only what follows it.
 	Earlier []Event
 }
 
@@ -116,7 +126,7 @@ func (r TriggerRules) Decide(self Principal, in TriggerInput) Decision {
 		return d
 	}
 	d := r.addressed(self, in)
-	if d.Invoked() && e.Author.Kind == KindAgent && !r.withinAgentTurns(e, in.Earlier) {
+	if d.Invoked() && e.Author.Kind == KindAgent && !r.withinAgentTurns(self, in) {
 		return IgnoredAgentTurns
 	}
 	return d
@@ -195,7 +205,7 @@ func (r TriggerRules) addressed(self Principal, in TriggerInput) Decision {
 
 // invokes returns how the text itself invokes the agent, or zero.
 func (r TriggerRules) invokes(self Principal, text string) Decision {
-	if r.CommandPrefix != "" {
+	if r.CommandPrefix != "" && r.CommandPrefix == strings.TrimSpace(r.CommandPrefix) {
 		rest, ok := strings.CutPrefix(strings.TrimSpace(text), r.CommandPrefix)
 		if ok && (rest == "" || rest[0] == ' ') {
 			return InvokedByCommand
@@ -209,19 +219,27 @@ func (r TriggerRules) invokes(self Principal, text string) Decision {
 
 // withinAgentTurns reports whether an answer to e would keep the row of agent
 // messages within the cap. It has to find a person who spoke before the row, so
-// missing history can only make it refuse.
+// history cut off at the start can only make it refuse. It can't see a gap after
+// the person spoke: see TriggerInput.Earlier.
+//
+// Anything doubtful counts as a turn, and never as a person.
 //
 // In a thread, only that thread counts, so talk elsewhere doesn't extend it.
 // Outside one the whole channel counts, or an agent that starts a new thread
 // each time would never reach the cap.
-func (r TriggerRules) withinAgentTurns(e Event, earlier []Event) bool {
+func (r TriggerRules) withinAgentTurns(self Principal, in TriggerInput) bool {
+	e := in.Event
 	counts := func(m Event) bool {
 		return m.ID < e.ID && m.Scope == e.Scope &&
 			(e.ThreadRootID == 0 || m.RootID() == e.ThreadRootID)
 	}
+	isPerson := func(m Event) bool {
+		return wellFormed(m) && m.Author.Kind == KindHuman && m.Author.ID != self.ID &&
+			!m.CreatedAt.IsZero() && r.checkAge(in.Now, m.CreatedAt) == 0
+	}
 	var person int64
-	for _, m := range earlier {
-		if counts(m) && m.Author.Kind == KindHuman {
+	for _, m := range in.Earlier {
+		if counts(m) && isPerson(m) {
 			person = max(person, m.ID)
 		}
 	}
@@ -229,7 +247,7 @@ func (r TriggerRules) withinAgentTurns(e Event, earlier []Event) bool {
 		return false
 	}
 	turns := 2 // e, and the answer
-	for _, m := range earlier {
+	for _, m := range in.Earlier {
 		if counts(m) && m.ID > person {
 			turns++
 		}

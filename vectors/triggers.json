@@ -33,6 +33,15 @@
     {"name": "prefix in another case", "rules": {"command_prefix": "!moss"}, "want": "ignored_not_addressed", "messages": [
       {"id": 10, "author": 1, "kind": "human", "text": "!MOSS help"}
     ]},
+    {"name": "empty text, no prefix configured", "want": "ignored_not_addressed", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": ""}
+    ]},
+    {"name": "a prefix with space after it never matches", "rules": {"command_prefix": "!moss "}, "want": "ignored_not_addressed", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "!moss  help"}
+    ]},
+    {"name": "a prefix of only space never matches", "rules": {"command_prefix": " "}, "want": "ignored_not_addressed", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": ""}
+    ]},
     {"name": "no prefix configured", "want": "ignored_not_addressed", "messages": [
       {"id": 10, "author": 1, "kind": "human", "text": "!moss help"}
     ]},
@@ -202,6 +211,10 @@
       {"id": 11, "author": 9, "kind": "agent", "text": "@moss a"},
       {"id": 12, "author": 5, "kind": "agent", "text": "b", "thread_root_id": 11},
       {"id": 13, "author": 9, "kind": "agent", "text": "@moss c"}
+    ]},
+    {"name": "a person who spoke too long ago doesn't start a new row", "rules": {"max_agent_turns": 3}, "want": "ignored_agent_turns", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "ask moss", "age_seconds": 601},
+      {"id": 11, "author": 9, "kind": "agent", "text": "@moss hi", "thread_root_id": 10}
     ]},
     {"name": "no sign of a person", "rules": {"max_agent_turns": 3}, "want": "ignored_agent_turns", "messages": [
       {"id": 12, "author": 9, "kind": "agent", "text": "@moss hi"}

@@ -165,6 +165,7 @@ func TestWrongRootIsNotTrusted(t *testing.T) {
 		"unchanged":       {func(*Event) {}, InvokedByThread},
 		"another message": {func(r *Event) { r.ID = 11 }, IgnoredMissingRoot},
 		"itself a reply":  {func(r *Event) { r.ThreadRootID = 3 }, IgnoredNotAddressed},
+		"no author id":    {func(r *Event) { r.Author.ID = 0 }, IgnoredNotAddressed},
 		"another channel": {func(r *Event) { r.Scope.ChannelID++ }, IgnoredNotAddressed},
 		"another server":  {func(r *Event) { r.Scope.Instance = "https://other.example" }, IgnoredNotAddressed},
 	} {
@@ -194,6 +195,65 @@ func TestAgentTurnsIgnoreOrderAndLaterMessages(t *testing.T) {
 	in.Earlier = []Event{other}
 	if d := rules.Decide(moss, in); d != IgnoredAgentTurns {
 		t.Errorf("a person in another channel counted: %s", d)
+	}
+}
+
+// History that starts too late must never allow what the full history refuses.
+func TestAgentTurnsWithShorterHistory(t *testing.T) {
+	rules := TriggerRules{MaxAgentTurns: 3}
+	for _, root := range []int64{0, 10} {
+		history := []Event{
+			said(10, 0, ann, "@moss @bot talk"),
+			said(11, root, bot, "a"),
+			said(12, root, ann, "go on"),
+			said(13, root, bot, "b"),
+			said(14, root, moss, "c"),
+		}
+		for i := range len(history) + 1 {
+			in := TriggerInput{Event: said(15, root, bot, "@moss d"), Now: now, Earlier: history[i:]}
+			if d := rules.Decide(moss, in); d != IgnoredAgentTurns {
+				t.Errorf("thread %d without the first %d messages: %s", root, i, d)
+			}
+		}
+	}
+}
+
+// Only a sound, recent message by someone else shows that a person spoke.
+func TestDoubtfulMessageIsNotAPerson(t *testing.T) {
+	rules := TriggerRules{MaxAgentTurns: 3}
+	for name, c := range map[string]struct {
+		change func(*Event)
+		want   Decision
+	}{
+		"unchanged":           {func(*Event) {}, InvokedByMention},
+		"no author id":        {func(m *Event) { m.Author.ID = 0 }, IgnoredAgentTurns},
+		"negative author id":  {func(m *Event) { m.Author.ID = -4 }, IgnoredAgentTurns},
+		"the agent's own id":  {func(m *Event) { m.Author.ID = moss.ID }, IgnoredAgentTurns},
+		"thread after itself": {func(m *Event) { m.ThreadRootID = 99 }, IgnoredAgentTurns},
+		"no time":             {func(m *Event) { m.CreatedAt = time.Time{} }, IgnoredAgentTurns},
+		"too old":             {func(m *Event) { m.CreatedAt = now.Add(-DefaultMaxAge - 1) }, IgnoredAgentTurns},
+		"too far ahead":       {func(m *Event) { m.CreatedAt = now.Add(DefaultMaxAge + 1) }, IgnoredAgentTurns},
+	} {
+		m := said(14, 0, ann, "go on")
+		c.change(&m)
+		in := TriggerInput{Event: said(15, 0, bot, "@moss hi"), Now: now, Earlier: []Event{m}}
+		if d := rules.Decide(moss, in); d != c.want {
+			t.Errorf("%s: %s, want %s", name, d, c.want)
+		}
+
+		// With a person before it, a doubtful message still counts as a turn.
+		in.Earlier = []Event{said(12, 0, ann, "go"), said(13, 0, bot, "a"), m}
+		if d := rules.Decide(moss, in); d != c.want {
+			t.Errorf("%s, after a person: %s, want %s", name, d, c.want)
+		}
+	}
+	// The same must hold when no age limit hides a missing time.
+	rules.MaxAge = math.MaxInt64
+	m := said(14, 0, ann, "go on")
+	m.CreatedAt = time.Time{}
+	in := TriggerInput{Event: said(15, 0, bot, "@moss hi"), Now: now, Earlier: []Event{m}}
+	if d := rules.Decide(moss, in); d != IgnoredAgentTurns {
+		t.Errorf("no time and no limit: %s", d)
 	}
 }
 
