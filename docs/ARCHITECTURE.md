@@ -86,7 +86,7 @@ flowchart TB
         BOTS["conch-bots: configured chatbots (planned, Go)"]
         ADAPTER["conch-adapter: CLI runtimes (Go)"]
     end
-    subgraph AGENTS["conch-agents (license: MIT, added with the first code)"]
+    subgraph AGENTS["conch-agents (license: MIT)"]
         SDK["Library (Go)"]
         VEC["Conformance vectors"]
     end

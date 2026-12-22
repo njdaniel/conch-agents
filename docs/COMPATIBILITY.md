@@ -27,7 +27,7 @@ RPG's [contract page](https://github.com/njdaniel/conch-rpg/blob/91dc2a3d370c9f2
 ## How Conch changes are caught
 
 1. **Offline tests** use the in-memory fake and run on every change.
-2. **Fixture tests** check out Conch at the pinned commit and parse its golden files, including the mention table.
+2. **Fixture tests** check out Conch at the commit in [`CONCH_COMMIT`](../CONCH_COMMIT) and parse its golden files, including the mention table.
 3. **Live tests** build `conchd` at the pinned commit, start a disposable instance and run the reference agent against it.
 4. **A scheduled job** repeats 2 and 3 against Conch's `main` and reports failures without blocking work here.
 
@@ -39,7 +39,7 @@ The library doesn't send `in_reply_to` or `bot_revision`, and doesn't support a 
 
 ## Versioning
 
-- The library supports the two newest Go releases, as Go itself does.
+- The library supports the two newest Go releases, as Go itself does. Today those are 1.27 and 1.26. CI tests both, and `go.mod` names the older one as the minimum.
 - Semantic versioning. Before 1.0, a minor version may break the API, and the changelog says how to migrate.
 - 1.0 requires two applications in regular use and a completed security review.
 - Conformance vectors carry their own version. A changed expectation is a breaking change.
