@@ -35,7 +35,7 @@ A new Conch field is ignored. A missing or changed field that the library needs 
 
 ## Relationship to profiled bots
 
-The library doesn't send `in_reply_to` or `bot_revision`, and doesn't support a principal with a bot profile. Once [conch#2925](https://github.com/njdaniel/conch/issues/2925) and [conch#2926](https://github.com/njdaniel/conch/issues/2926) ship, a profile attached to one of these agents will make Conch refuse its history reads. The agent must then stop with a clear message rather than retry. Support would be a second transport, decided separately.
+The library doesn't send `in_reply_to` or `bot_revision`, and doesn't support a principal with a bot profile. Since [conch#2925](https://github.com/njdaniel/conch/issues/2925) and [conch#2926](https://github.com/njdaniel/conch/issues/2926) merged on 2026-12-22 (after the commit examined above), a profile attached to one of these agents makes Conch refuse its history and member reads. The agent must then stop with a clear message rather than retry. Support would be a second transport, decided separately.
 
 ## Versioning
 

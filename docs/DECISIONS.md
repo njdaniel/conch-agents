@@ -66,7 +66,7 @@ The license file is added with the first code (A1). Until then the repository ha
 
 ### OD-5 Ordinary agents for now
 
-The profiled-bot contract isn't built, and it wouldn't fit RPG, Personal or Projects ([ARCHITECTURE §2.3](ARCHITECTURE.md#23-limits-of-the-planned-profiled-bots)). The cost is that an agent can read everything in its channels, and Conch doesn't mark it as an LLM. This extends RPG's [OD-1](https://github.com/njdaniel/conch-rpg/blob/91dc2a3d370c9f20e16a6ccd2bfa79b7d0ce41e0/docs/DECISIONS.md) to every application here. RPG's own decision is recorded in its repository, not by this one.
+The profiled-bot contract wasn't built when this was decided (its server side merged on 2026-12-22), and it doesn't fit RPG, Personal or Projects ([ARCHITECTURE §2.3](ARCHITECTURE.md#23-limits-of-the-planned-profiled-bots)). The cost is that an agent can read everything in its channels, and Conch doesn't mark it as an LLM. This extends RPG's [OD-1](https://github.com/njdaniel/conch-rpg/blob/91dc2a3d370c9f20e16a6ccd2bfa79b7d0ce41e0/docs/DECISIONS.md) to every application here. RPG's own decision is recorded in its repository, not by this one.
 
 ### OD-6 Hosted models
 

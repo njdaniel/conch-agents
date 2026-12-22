@@ -38,7 +38,7 @@ flowchart LR
 
 ## 4. Main limitation: ordinary agents read broadly
 
-ADR-023 will send a *profiled* bot only the messages that invoke it. That is planned, not built. An **ordinary agent can read every channel-wide message in each channel it is granted**, whether or not it was addressed. The library ignores what it doesn't need, but a compromised agent process sees all of it.
+ADR-023 sends a *profiled* bot only the messages that invoke it. Conch merged the server side of that on 2026-12-22 ([conch#2926](https://github.com/njdaniel/conch/issues/2926)), but such a bot can't keep memory, read member lists or post unprompted, so it doesn't fit the applications here. An **ordinary agent can read every channel-wide message in each channel it is granted**, whether or not it was addressed. The library ignores what it doesn't need, but a compromised agent process sees all of it.
 
 Until Conch offers a narrower path:
 

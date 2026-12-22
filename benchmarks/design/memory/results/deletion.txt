@@ -1,0 +1,12 @@
+secure=false after delete                 t/a.db      text-row=true index-term=true vector-copies=2
+secure=false after delete                 t/a.db-wal  text-row=true index-term=true vector-copies=1
+secure=false after checkpoint(truncate)   t/a.db      text-row=true index-term=true vector-copies=1
+secure=false after checkpoint(truncate)   t/a.db-wal  text-row=false index-term=false vector-copies=0
+secure=false after vacuum                 t/a.db      text-row=false index-term=true vector-copies=0
+secure=false after vacuum                 t/a.db-wal  text-row=false index-term=false vector-copies=0
+secure=true after delete                 t/a.db      text-row=true index-term=true vector-copies=2
+secure=true after delete                 t/a.db-wal  text-row=false index-term=true vector-copies=0
+secure=true after checkpoint(truncate)   t/a.db      text-row=false index-term=false vector-copies=0
+secure=true after checkpoint(truncate)   t/a.db-wal  text-row=false index-term=false vector-copies=0
+secure=true after vacuum                 t/a.db      text-row=false index-term=false vector-copies=0
+secure=true after vacuum                 t/a.db-wal  text-row=false index-term=false vector-copies=0

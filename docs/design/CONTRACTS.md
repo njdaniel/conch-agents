@@ -52,6 +52,7 @@
 | Approval waiting or granted, Action not started | Work goes back to `waiting`, and the approval is checked again |
 | Approval requested, but no id received | Action `cancelled`, Work `failed` |
 | Every Action `succeeded` | Work becomes `done`, reason `interrupted`. Never run again |
+| Some succeeded, others failed or were cancelled | Work becomes `failed`. Never run again, and the notice says which finished |
 | No side effect | The table above |
 
 The M1 claim becomes `replied` if a reply was posted, and `failed` otherwise. Each interrupted Work may post one short notice written by code, as its own Action.
@@ -73,21 +74,23 @@ effective = Conch's grant ∩ operator config (with its highest tier) ∩ Grant 
 
 **Where content may be sent.** A Grant lists allowed model destinations, and so does each memory, transcript and delegated result. A provider call is allowed only for a destination in the Grant **and** in every piece it includes. Other pieces are left out before the prompt is built. Reading a restricted piece restricts whatever is made from it. Recent channel messages stay under the operator's opt-in alone, as [SECURITY §6](../SECURITY.md#6-hosted-models-and-consent) says today.
 
-**Commands that create, widen, resume or delete** count only as a **thread reply to the agent's own proposal**, naming the id and revision shown there, from the same non-guest person. A webhook can post under a person's id and nothing marks it, but today it can't post in a thread. A live test pins that behaviour. Commands that only reduce, such as `stop`, `pause` and `memory off`, work anywhere.
+**Commands that create, widen, resume or delete** count only as a **thread reply to the agent's own proposal**, naming the id and revision shown there, from the same person, who isn't a guest. (A guest may confirm one thing: forgetting their own data.) A webhook can post under a person's id and nothing marks it, but today it can't post in a thread. A live test pins that behaviour. Commands that only reduce, such as `stop`, `pause` and `memory off`, work anywhere.
+
+A record's owner is its author or the person it is about.
 
 | Command | Task or record owner | Operator | Other member | Guest | Agent, webhook text, speech |
 |---|---|---|---|---|---|
 | `stop`, `pause` | Yes | Yes | Yes, for work that posts in this channel | Own request only | Never |
 | See tasks and history here | Yes | Yes | Yes | No | Never |
 | Create, `confirm`, `change`, `resume`, `run`, `delete` a task | Yes, in the thread | Pause and stop only | No | No | Never |
-| `memory on`, `forget` | Yes, in the thread | May delete | No | `forget` own only | Never |
+| `memory on`, `memory allow`, `forget` | Yes, in the thread | May delete | No | `forget` own only, in the thread | Never |
 | `memory off` | Yes | Yes | – | Yes | Never |
 | `remember` | Yes | – | Yes | No | Speech: a candidate only |
 | See memory here | Yes | Yes | Yes, within their history bound | No | Never |
 
 ### Approvals
 
-- Only Work with a **channel-wide** Scope may ask for one, because Conch shows approvals to the whole channel. The approval **always shows every argument**. If those may not go to that channel, or to the ntfy server Conch is set up with, the Action is refused. There is no "generic text" version.
+- Only Work with a **channel-wide** Scope may ask for one, because Conch shows approvals to the whole channel. The approval **always shows every argument**. If those may not go to that channel, or to the ntfy server Conch is set up with, the Action is refused. An agent can't see Conch's ntfy setting, so the operator lists the channels that may carry approval text. There is no "generic text" version.
 - Approver ids are listed in operator config. A required person counts only if **their own** decision chose the approve option.
 - The approve option's id carries a prefix of the digest, and the decision must return exactly that. This holds even if Conch reuses an approval id after a restore.
 - A person may approve their own request in their own private channel. In a shared channel someone else must (AUT-D9).

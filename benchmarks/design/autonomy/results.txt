@@ -1,0 +1,14 @@
+load average before: 15.08 15.51 14.22
+New York gap, resolve              2027-03-14T03:30:00-04:00
+New York gap, time.Date            2027-03-14T01:30:00-05:00
+New York repeat, resolve           2027-11-07T01:30:00-04:00
+Lord Howe 30-minute gap, resolve   2027-10-03T02:45:00+11:00
+daily 02:30 for 20 years: 7337 firings on 7337 days
+next occurrence: 1.749µs
+10000 tasks loaded, VmRSS: 17644 kB
+due check: p50 9.17µs, p99 17.04µs
+fire, start, finish (3 synced transactions): p50 11.966597ms, p99 26.188124ms, 83/s, CPU 704.378µs each, VmRSS: 18464 kB
+CPU for one day of due checks, one a minute: 12.334ms
+database with 10000 tasks and 2000 Work rows: 2228224 bytes
+tzsize/with: 2793202 bytes
+tzsize/without: 2377626 bytes

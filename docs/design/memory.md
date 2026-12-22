@@ -1,304 +1,290 @@
 # Persistent memory (#5)
 
-**Status: proposal, not approved, not built.** Uses the types in [CONTRACTS.md](CONTRACTS.md), Work and Grant from [autonomy.md](autonomy.md), and the prompt order from [identity.md](identity.md). Conch is cited at [`e7881fb`](https://github.com/njdaniel/conch/tree/e7881fbcea7a2c4802203e2b36d20e287ddb61b9) and Conch RPG at [`91dc2a3`](https://github.com/njdaniel/conch-rpg/tree/91dc2a3d370c9f20e16a6ccd2bfa79b7d0ce41e0), read on 2026-12-22.
+**Status: draft, reviewed on 2026-12-22, not approved, nothing built.** [CONTRACTS.md](CONTRACTS.md) wins where they differ. Conch is cited at [`e7881fb`](https://github.com/njdaniel/conch/tree/e7881fbcea7a2c4802203e2b36d20e287ddb61b9) and Conch RPG at [`91dc2a3`](https://github.com/njdaniel/conch-rpg/tree/91dc2a3d370c9f20e16a6ccd2bfa79b7d0ce41e0).
 
 ## 1. Summary
 
-- Store **short, typed records with their sources**, not transcripts. They live in ordinary tables in the application's SQLite file, indexed with **FTS5**. No new dependency, service or model is needed.
-- Every record has one **home**: the exact audience it was learned in. A query names the homes it may read, in SQL. The destination is checked again just before posting.
-- **No vectors in the first version.** FTS5 found a needed session in the top five for 96% of LongMemEval-S questions when it searched one person's history, and 50–53% when all 19,195 sessions were pooled [M]. Separating homes improves both privacy and recall. Vectors have a defined test to pass first (§3.6).
-- **Explicit memory first** ("remember that…"). Automatic extraction is a later, opt-in step. It runs as a visible background task owned by the person whose messages it reads, at about 21,500 tokens a day for a busy user [E].
-- Code, not the model, decides what replaces what. Deleting removes the record, its index entries and every summary built from it.
-- RPG keeps its own store, canon and rules. Personal (M4) builds the first version. The shared store waits for a second real user; only the small audience check is worth sharing earlier.
+- Store **short, typed records with their sources**, not transcripts, in the application's SQLite file, indexed with **FTS5**. No new dependency, service or model.
+- Every record has one **home**: the exact audience it was learned in. It also lists the **model destinations** that may see it. Both are conditions in the SQL query, and the home is checked again before posting.
+- **No vectors in the first version.** FTS5 found a needed session in the top five for 96% of LongMemEval-S questions within one person's history, and 53% when 19,195 sessions were pooled [M]. Separate homes improve both privacy and recall.
+- **Explicit memory first** ("remember that…"), with three kinds: `fact`, `preference` and `goal`. Automatic extraction comes later, as a visible task owned by the person whose messages it reads.
+- Code, not the model, decides what replaces what. Deleting reaches the index, the log, backups and unfinished work.
+- RPG keeps its own store. Personal (M4) builds the first one. The library gets only the audience check until a second application needs more.
 
 ## 2. What consumers need, and what exists
 
 | Consumer | Needs | Memory lives in |
 |---|---|---|
-| Personal | Preferences, facts, goals, past events for one person | That person's private channel |
-| Projects | Decisions, conventions, "why did we…" for one repository | The project channel. GitHub stays the authority for issues and CI |
-| Community agent | Channel facts, a few consented preferences | Each channel separately |
+| Personal | Preferences, facts, goals for one person | That person's private channel |
+| Projects | Decisions and conventions for one repository | The project channel. GitHub stays the authority for issues and CI |
+| Community agent | Channel facts, a few preferences | Each channel separately |
 | RPG | Campaign canon with DM and player views | RPG's own tables |
 
-**RPG already has a sound design, and it stays there:**
-
-- [visibility.py](https://github.com/njdaniel/conch-rpg/blob/91dc2a3d370c9f20e16a6ccd2bfa79b7d0ce41e0/src/conch_rpg/memory/visibility.py): content reads take an audience and filter in SQL. There is no "fetch all and ask the model to withhold".
-- [db.py](https://github.com/njdaniel/conch-rpg/blob/91dc2a3d370c9f20e16a6ccd2bfa79b7d0ce41e0/src/conch_rpg/memory/db.py): composite foreign keys stop a row pointing into another campaign, and `canon_log` is append-only.
-- [proposals.py](https://github.com/njdaniel/conch-rpg/blob/91dc2a3d370c9f20e16a6ccd2bfa79b7d0ce41e0/src/conch_rpg/memory/proposals.py) and [store.py](https://github.com/njdaniel/conch-rpg/blob/91dc2a3d370c9f20e16a6ccd2bfa79b7d0ce41e0/src/conch_rpg/memory/store.py): a model may only propose. DM approval changes canon, in one transaction with its log row.
-- [retrieval.py](https://github.com/njdaniel/conch-rpg/blob/91dc2a3d370c9f20e16a6ccd2bfa79b7d0ce41e0/src/conch_rpg/engine/retrieval.py): scores names and shared words, then fills a character budget. Its comment allows for FTS5 later. One thing for RPG to check: the comment says ties go to recent entities, but the sort puts the *oldest* update first.
+**RPG's design is sound and stays there.** Content reads take an audience and filter in SQL ([visibility.py](https://github.com/njdaniel/conch-rpg/blob/91dc2a3d370c9f20e16a6ccd2bfa79b7d0ce41e0/src/conch_rpg/memory/visibility.py)). Composite keys stop rows crossing campaigns, and `canon_log` is append-only ([db.py](https://github.com/njdaniel/conch-rpg/blob/91dc2a3d370c9f20e16a6ccd2bfa79b7d0ce41e0/src/conch_rpg/memory/db.py)). A model may only propose; DM approval changes canon ([proposals.py](https://github.com/njdaniel/conch-rpg/blob/91dc2a3d370c9f20e16a6ccd2bfa79b7d0ce41e0/src/conch_rpg/memory/proposals.py), [store.py](https://github.com/njdaniel/conch-rpg/blob/91dc2a3d370c9f20e16a6ccd2bfa79b7d0ce41e0/src/conch_rpg/memory/store.py)). [retrieval.py](https://github.com/njdaniel/conch-rpg/blob/91dc2a3d370c9f20e16a6ccd2bfa79b7d0ce41e0/src/conch_rpg/engine/retrieval.py) scores names and shared words within a character budget. One thing for RPG to check there: the comment says ties go to recent entities, but the sort puts the *oldest* update first.
 
 **Conch facts that shape the design:**
 
 - Agents are refused on every DM route ([routes.go](https://github.com/njdaniel/conch/blob/e7881fbcea7a2c4802203e2b36d20e287ddb61b9/internal/server/routes.go)), so private memory means a private channel.
-- A removed message becomes a tombstone ([message_v2.go](https://github.com/njdaniel/conch/blob/e7881fbcea7a2c4802203e2b36d20e287ddb61b9/pkg/schema/message_v2.go)), but an agent polling by cursor never sees a later edit as new ([message-editing.md](https://github.com/njdaniel/conch/blob/e7881fbcea7a2c4802203e2b36d20e287ddb61b9/docs/design/message-editing.md)). The same should hold for removals. Memory must therefore re-check its sources (§3.8).
+- A net message reaches the net's members **and monitors** ([message_v2.go](https://github.com/njdaniel/conch/blob/e7881fbcea7a2c4802203e2b36d20e287ddb61b9/pkg/schema/message_v2.go)). Agents may list nets if their manifest allows it.
+- A removed message becomes a tombstone, but an agent polling by cursor never sees a later edit as new ([message-editing.md](https://github.com/njdaniel/conch/blob/e7881fbcea7a2c4802203e2b36d20e287ddb61b9/docs/design/message-editing.md)). So memory must re-check its sources (§3.7).
 - A bot profile can only declare memory `none` ([bot_profile.go](https://github.com/njdaniel/conch/blob/e7881fbcea7a2c4802203e2b36d20e287ddb61b9/pkg/schema/bot_profile.go)). An honest declaration needs [conch#3207](https://github.com/njdaniel/conch/issues/3207) and [conch#2936](https://github.com/njdaniel/conch/issues/2936).
 
 ## 3. Recommended architecture
 
-### 3.1 Parts
-
-| Part | Job | Does I/O? | When |
-|---|---|---|---|
-| `core` memory policy | Homes, "may this be read or delivered here", ranking, conflict rule, rendering | No | Could follow M2 |
-| Store | Tables, FTS5, deletion, export | SQLite | Personal first, then extracted |
-| Consolidator | Batched extraction and summaries: a handler on #8's Work | Model | After the store is in use |
+### 3.1 Records
 
 Session memory isn't stored: recent messages are read again from Conch, as in M1.
 
-### 3.2 Kinds and lifecycle
+| Kind | Example | Expiry |
+|---|---|---|
+| `fact` | "The build runs on Go 1.27" | None; the agent asks again after 12 months |
+| `preference` | "No meetings before 10" | None |
+| `goal` | "Finish the move by June" | Its date, or 12 months. It is only text: "remind me" is a task (#8) |
 
-The epic's eight kinds are labels on one table, not eight stores.
+**Postponed until someone needs them:** `relationship`, `episode`, `procedure` and `summary` kinds; a `disputed` state; copying a record into another home. To share something, a person says `remember` again in the other channel.
 
-| Kind | Example | Default expiry | Notes |
-|---|---|---|---|
-| `fact` | "The build runs on Go 1.27" | None; ask again after 12 months | |
-| `preference` | `verbosity = short`, "no meetings before 10" | None | See below |
-| `relationship` | "Prefers to be asked before a plan is changed" | 12 months | Explicit only, never extracted |
-| `episode` | "Chose SQLite on 3 May" | 90 days | |
-| `goal` | "Finish the move by June" | 30 days after done | Text only. It never triggers work; "remind me" is a task (#8) |
-| `procedure` | "Release notes go in CHANGELOG" | None | Explicit only. Untrusted text, never a rule |
-| `summary` | A weekly digest of one person's records | 90 days | Always derived, always rebuildable |
+Records belong to the AgentRef, never to a profile, as [#7](identity.md) asks. A new personality keeps the memory, and a clone gets none. Mood and affection are never recorded on purpose. A `preference` with a `slot` is one of #7's style settings, such as `verbosity = short`. #7 defines the slots and values, only the `style` command sets one, and code reads it directly, without a search. A free-text `preference` is only recalled text and never becomes a style setting.
 
-**#7's rules are accepted.** `preference` and `relationship` are kinds here, keyed by AgentRef and PersonRef and never by profile, so a new personality keeps the memory and a clone gets none. No mood, affection or attachment is inferred. Two refinements:
-
-- **Preferences come in two forms.** A *style setting* has a slot and a closed value defined by #7. Only an explicit command can set it, and code passes it to #7's `Overrides`. A *free-text* preference is ordinary recalled text and never reaches the persona.
-- **No filter can prove that a `fact` contains no guess about mood.** Extraction accepts only what the person said, with a quote, and §7 tests it.
-
-Shared memory is not a kind. It is a copy in a wider home, made by an explicit share (§3.4).
-
-```mermaid
-stateDiagram-v2
-    [*] --> active: explicit "remember"
-    [*] --> candidate: extracted by a model
-    candidate --> active: person confirms, or quote check passes in a private home
-    candidate --> [*]: rejected, or 14 days pass
-    active --> candidate: source message was edited
-    active --> superseded: newer record wins
-    active --> disputed: conflict that code can't settle
-    disputed --> active: person chooses
-    superseded --> [*]: expiry
-    active --> [*]: expiry or delete
-```
-
-Candidates and superseded records never enter a normal prompt. Superseded ones are searchable for "what did I say before?". Deleting is allowed from every state.
-
-### 3.3 Provenance
-
-`basis` says how a record came to be. It replaces a numeric confidence score, because a number invented by a model isn't calibrated and nobody can check it.
+`basis` says how a record came to be. It replaces a numeric confidence, because nobody can check a number that a model invented.
 
 | Basis | Meaning | Rank |
 |---|---|---|
-| `authoritative` | The application owns it (canon, a GitHub issue). **Not copied into memory**: a record holds a reference, and the application supplies the current value | 4 |
-| `verified` | The person concerned confirmed it, or code checked it | 3 |
-| `asserted` | A person said it. Author and message are recorded | 2 |
+| `verified` | Confirmed after it was stored, by the person concerned or by a check in code | 3 |
+| `asserted` | A person said it | 2 |
 | `inferred` | A model concluded it | 1 |
-| `summary` | A model condensed other records | 0; never evidence for a new record |
 
-Each record also has its author and subject (PersonRef), created, last-confirmed and expiry times, valid-from and valid-to dates, a revision, a `supersedes` link and its source message ids. Prompts show the basis, date and author, so the model can say "you told me in May".
+What the application itself owns, such as canon or a GitHub issue, outranks all of these. It isn't copied into memory: the application supplies the current value.
 
-### 3.4 Audience and authorization
+```mermaid
+stateDiagram-v2
+    [*] --> active: explicit "remember" in text
+    [*] --> candidate: extracted, or spoken
+    candidate --> active: confirmed, or quote check passes in a person home
+    candidate --> [*]: rejected, or 14 days pass
+    active --> candidate: source message was edited
+    active --> superseded: newer record wins
+    superseded --> [*]: 90 days
+    active --> [*]: expiry
+```
 
-A record's **home** is one of:
+Only `active` records enter a normal prompt. `superseded` ones answer "what did I say before?". Deleting works from every state.
 
-- **scope**: (instance, community, channel id, audience). Whispers and nets are separate homes, keyed by their sorted principal ids.
-- **person**: one PersonRef. Used only in a private channel whose members are exactly that person and the agent.
+### 3.2 Homes and access
 
-The AgentRef is part of every home, so two agents share nothing.
+A **home** is one of:
+
+- **scope**: one Scope key, `channel`, `net:<net id>` or `whisper:<sorted ids>`. A net home also stores its roster, monitors included. When the roster changes, new records go into a new home. The old one is readable only while everyone now in the net is in its stored roster.
+- **person**: one PersonRef, in the private channel whose members are exactly that person and the agent.
 
 | Home of the record | Same channel, channel-wide | Whisper or net in that channel | Another channel | That person's private channel | Another community |
 |---|---|---|---|---|---|
-| Channel-wide | Yes | Yes: every recipient is a member | No | No, unless shared | **Never** |
-| Whisper or net | No | Same participants only | No | No | **Never** |
-| Person | No | No | No | Yes | **Never** |
-| RPG `dm` / `players` | RPG decides | RPG decides | RPG decides | – | **Never** |
+| Channel | Yes | Yes | No | No | **Never** |
+| Whisper | No | Same participants only | No | No | **Never** |
+| Net | No | Same net, roster rule above | No | No | **Never** |
+| Person | No | No | No | Yes, if `for_person` is that person | **Never** |
 
-"Never" is structural: one credential belongs to one community, and each process has its own file. A project or campaign is a set of channels that the *application* maps, as RPG does. The library doesn't guess that two channels have the same readers, because membership changes.
+"Never" is structural: one credential, one community, one file. A project or campaign is a set of channels that the *application* maps, as RPG does.
 
-**Sharing** copies a record into another home. It needs an explicit command from the record's author, who must be able to post in the destination, and the exact text is shown first. The copy's source is the original, so deleting the original deletes the copy.
+**Access is built from Work, not from a message,** so schedules, voice turns and the final step after delegation follow the same rules:
 
-| Action | Author | Person it is about | Other readers of the home | Operator (by principal id in config) |
-|---|---|---|---|---|
-| See it | Yes, while they can read the home | Yes, if they can read the home | Yes | Yes |
-| Correct or confirm | Yes | Yes | No | No |
-| Delete | Yes | Yes | No | Yes |
-| Export | Own records | Records about them in this home | No | Whole store |
-| Turn memory on | For themselves | – | – | For a channel |
+| From | Used for |
+|---|---|
+| Scope | Which scope homes may be read, and the only place the result may go |
+| `for_person` | A person home. Also which unconfirmed shared records may be used: only that person's own |
+| The current history bound, read from Conch when Work starts and again when it resumes | With an asker: that person's. Without one, such as a scheduled digest: the strictest bound of everyone who can read the destination |
+| People present (voice) | The strictest bound of everyone in the room, because all of them hear the answer |
+| Model destination | Which records may be read at all |
+| Grant | `read_scopes` and destinations, for this Work and every ancestor |
 
-A person asking "what do you know about me?" sees only homes they can read, plus a sentence saying that the operator can handle records elsewhere. Listing those would reveal private conversations.
+Work with no `for_person` (operator maintenance) gets no Access. A delegated child gets its own Access inside its parent's, and can't write memory.
 
-**Enforced three times, in code:**
+**Checked in the query, then at delivery.** There is no read method without an Access. Before posting or speaking, code checks again that the destination matches, that every record used still exists, and, for a person home or a net, who can read it now. If someone has joined, the reply is dropped and a fixed notice is posted.
 
-1. **In the query.** SQL takes the allowed homes as arguments. There is no method without them. They are also intersected with the Grant's `read_scopes`.
-2. **Against the asker's history bound.** A record carries the lowest thread-root id among its sources (`floor`). A member with `history_after = h` gets it only if `floor > h`. A record without source messages counts as 0, so a bounded member never sees it. A guest without a bound gets no memory.
-3. **At delivery.** The destination must match what retrieval was authorized for, and the ids used are kept with the Work item. For a person home, the member list is read again just before posting. If anyone else has joined, the reply is dropped with a fixed notice.
+**History bound.** A record keeps `floor`, the lowest thread-root id among its sources. A member with `history_after = h` gets it only if `floor > h`. A record with no source message counts as 0. A guest without a bound gets nothing.
 
-Delegated Work (#9) can recall only through its own scope and `for_person`, within its parent's Grant. As #9 says, a child can't write memory by default, and a record enters a brief only if this check allows it for the final destination.
+### 3.3 Model destinations
 
-### 3.5 Data model
+A destination is the adapter, the exact endpoint, and the operator's declaration of local or hosted. The model name is shown and recorded with the Work, but isn't compared.
+
+- **An explicit `remember` accepts local destinations only.** If the agent uses a hosted model, the reply says so by name: "Saved. *Model* at *endpoint* can't use this. Reply `allow` here to let it." The record can still be listed and deleted.
+- `memory allow <destination>` shows the endpoint, the model and the provider's stated retention, and needs a confirmation in the thread. It covers that person's **existing** records in this home, not later ones. `memory deny <destination>` works at once, anywhere.
+- An extracted record accepts only the destinations in the Grant that its task was given.
+- Changing the endpoint, or its local or hosted declaration, makes it a new destination that no record has accepted, except that "local" covers every endpoint declared local.
+- When a restricted record is used, the Work can't later switch to a destination that record hasn't accepted. Its results carry the same limit.
+
+### 3.4 Data model
 
 ```sql
-CREATE TABLE mem_home (
-  id INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('scope','person')),
-  instance TEXT NOT NULL, community TEXT NOT NULL, agent_id INTEGER NOT NULL,
-  channel_id INTEGER NOT NULL DEFAULT 0, audience TEXT NOT NULL DEFAULT '', person_id INTEGER NOT NULL DEFAULT 0,
-  UNIQUE (kind, instance, community, agent_id, channel_id, audience, person_id));
+-- component "memory", with its own schema version
+CREATE TABLE mem_home (                 -- server, community and agent are stored once per file
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  channel_id INTEGER NOT NULL, audience TEXT NOT NULL,   -- the Scope key
+  roster TEXT NOT NULL DEFAULT '',      -- nets: sorted ids, monitors included
+  person_id INTEGER NOT NULL DEFAULT 0, -- not 0: a person home
+  UNIQUE (channel_id, audience, roster, person_id));
 CREATE TABLE mem_record (
-  id INTEGER PRIMARY KEY, home_id INTEGER NOT NULL REFERENCES mem_home(id),
-  home_token TEXT NOT NULL,             -- "h<id>h", written by code, indexed by FTS5
-  kind TEXT NOT NULL, basis TEXT NOT NULL, status TEXT NOT NULL,
-  slot TEXT NOT NULL DEFAULT '',        -- for single-valued items, such as a style setting
+  id INTEGER PRIMARY KEY CHECK (id > 0),   -- 40 random bits, never reused
+  home_id INTEGER NOT NULL REFERENCES mem_home(id),
+  home_token TEXT NOT NULL,             -- "h<home id>h", written by code, indexed by FTS5
+  kind TEXT NOT NULL CHECK (kind IN ('fact','preference','goal')),
+  basis TEXT NOT NULL CHECK (basis IN ('verified','asserted','inferred')),
+  status TEXT NOT NULL CHECK (status IN ('candidate','active','superseded')),
+  slot TEXT,                            -- a style setting's name (#7); its value is in text
   text TEXT NOT NULL CHECK (length(text) <= 1000),
-  author_id INTEGER NOT NULL, subject_id INTEGER, floor INTEGER NOT NULL DEFAULT 0,
-  valid_from TEXT, valid_to TEXT, created_at TEXT NOT NULL, confirmed_at TEXT, expires_at TEXT,
-  revision INTEGER NOT NULL DEFAULT 1, supersedes INTEGER, work_id TEXT, ordinal INTEGER,
+  author_id INTEGER NOT NULL, subject_id INTEGER,
+  seconded_by INTEGER,                  -- shared homes: another non-guest who confirmed it
+  floor INTEGER NOT NULL DEFAULT 0,
+  valid_from INTEGER, valid_to INTEGER,
+  created_at INTEGER NOT NULL, confirmed_at INTEGER, expires_at INTEGER,
+  supersedes INTEGER, work_id TEXT, ordinal INTEGER,
+  CHECK (seconded_by IS NULL OR seconded_by <> author_id),
+  CHECK (slot IS NULL OR (kind = 'preference' AND basis = 'asserted')),
   UNIQUE (home_id, id), UNIQUE (work_id, ordinal),
   FOREIGN KEY (home_id, supersedes) REFERENCES mem_record(home_id, id));
-CREATE TABLE mem_source (               -- a message or another record, never text
+CREATE UNIQUE INDEX mem_slot ON mem_record(home_id, author_id, slot) WHERE slot IS NOT NULL AND status = 'active';
+CREATE TABLE mem_accept (               -- where the text may be sent
   record_id INTEGER NOT NULL REFERENCES mem_record(id) ON DELETE CASCADE,
-  message_id INTEGER, message_at TEXT, from_record INTEGER);
-CREATE TABLE mem_consent  (home_id INTEGER, person_id INTEGER, mode TEXT, task_id TEXT, at TEXT);
-CREATE TABLE mem_pending  (home_id INTEGER, person_id INTEGER, message_id INTEGER, PRIMARY KEY (home_id, message_id));
-CREATE TABLE mem_suppress (home_id INTEGER, message_id INTEGER, PRIMARY KEY (home_id, message_id));
-CREATE TABLE mem_audit    (at TEXT, actor_id INTEGER, action TEXT, record_id INTEGER, detail_code TEXT); -- no text
+  dest TEXT NOT NULL,                   -- 'local', or one exact hosted destination
+  PRIMARY KEY (record_id, dest));
+CREATE TABLE mem_source (               -- ids and times, never text
+  record_id INTEGER NOT NULL REFERENCES mem_record(id) ON DELETE CASCADE,
+  message_id INTEGER NOT NULL, message_at INTEGER NOT NULL, PRIMARY KEY (record_id, message_id));
+CREATE TABLE mem_pending (              -- messages waiting for extraction
+  home_id INTEGER NOT NULL, person_id INTEGER NOT NULL, message_id INTEGER NOT NULL,
+  PRIMARY KEY (home_id, message_id));
+CREATE TABLE mem_suppress (home_id INTEGER NOT NULL, message_id INTEGER NOT NULL, PRIMARY KEY (home_id, message_id));
+CREATE TABLE mem_audit (at INTEGER, actor_id INTEGER, action TEXT, record_id INTEGER, code TEXT); -- no text
 CREATE VIRTUAL TABLE mem_fts USING fts5(home_token, text, content='mem_record', content_rowid='id');
 INSERT INTO mem_fts(mem_fts, rank) VALUES ('secure-delete', 1);  -- plus insert, update and delete triggers
 ```
 
-As in RPG, composite keys stop a record superseding one in another home. Deleting a superseded record first clears the newer one's `supersedes`, in the same transaction.
+- **Why random ids?** Plain `INTEGER PRIMARY KEY` reuses the highest deleted id. `AUTOINCREMENT` doesn't, but restoring a backup also restores its counter. A new record could then get an id that is already in the deletion list or in someone's old message. 40 random bits, shown as eight characters, avoid both.
+- Which Work, Actions and tasks used a record is kept in #8's [`used_memories`](autonomy.md), not here.
+- There is no consent table. Consent to extraction **is** the person's active task and its Grant (§3.6).
+- Deleting a superseded record first clears the newer one's `supersedes`, in the same transaction.
 
 ```go
-type Home struct {               // comparable; built only by the two constructors
-	kind   homeKind
-	agent  AgentRef
-	scope  Scope                 // for a scope home
-	person PersonRef             // for a person home
-}
-func ScopeHome(a AgentRef, s Scope) Home
-func PersonHome(a AgentRef, p PersonRef, members []Principal) (Home, error) // refuses anyone extra
+type Destination struct{ Adapter, Endpoint string; Hosted bool }
 
-// Access is made by policy code from a claimed event. A store has no read method without one.
-type Access struct{ homes []Home; asker Principal; dest Scope }
+// Current facts, read from Conch just before use.
+type Live struct {
+	Readers []Principal // everyone who can read the destination, with history bounds
+	Present []PersonRef // voice only
+}
 
-type Recaller interface {
-	Recall(ctx context.Context, a Access, query string, maxTokens int) (Recalled, error)
+// Access is opaque. Only AccessFor makes one.
+func AccessFor(w Work, asker *Principal, live Live, dest Destination) (Access, error)
+func (a Access) CheckDelivery(to Scope, live Live) error
+
+type Recaller interface { // in the application at first
+	Recall(ctx context.Context, a Access, query string, maxTokens int) ([]Item, error)
 }
-type Recalled struct {
-	Items     []Item             // text plus basis, author, date: untrusted
-	Truncated bool
-}
-func (r Recalled) CheckDelivery(dest Scope, members []Principal) error
 ```
 
-RPG doesn't have to implement `Recaller`. If it finds it useful after the Go rewrite, it can wrap its own `select_context`. The library never reads or migrates RPG's tables.
+RPG doesn't have to implement `Recaller`, and the library never reads or migrates RPG's tables.
 
-### 3.6 Retrieval
+### 3.5 Retrieval
 
-1. Build `Access` from the event and the member list.
-2. **If everything allowed fits the budget, include it all.** A new user's memory then has no search errors. This also covers "suggest something for me" questions, where word search is weakest (73–80% [M]).
-3. Otherwise include the asker's free-text preferences, up to a third of the budget, then the FTS5 results.
-4. Re-rank in code: text score, then recency, then basis. Drop near-duplicates.
-5. Stop at the budget: **1,000 tokens** on the workstation and **300 on the CPU server** (hard limit 2,000), and at most 12 records.
+1. **If everything Access allows fits the budget, include it all.** A new user's memory then has no search errors. This also covers "suggest something for me", where word search is weakest (73–80% [M]).
+2. Otherwise include `for_person`'s own preferences, up to a third of the budget, then FTS5 results.
+3. Re-rank in code by text score, recency and basis, and drop near-duplicates.
+4. Stop at the budget and at 12 records. Write the ids to `used_memories` before the model call.
 
-**Place in the prompt.** Recalled memory goes in step 4 of #7's order: after the stable prefix and the nonce, before the conversation. That includes preferences, although they rarely change, because they are untrusted and differ per person. The cost is that memory is processed again on every request. At the prompt speeds in [autonomy §6](autonomy.md), 1,000 tokens take about 0.1 s on the 4090 but **33 s on the CPU server** (1,000 ÷ 30) [E]. Hence its smaller budget, which costs about 10 s.
+**Budget:** 1,000 tokens on the workstation, 300 on the CPU server, and 300 for voice. Memory comes after the nonce in the [prompt order](CONTRACTS.md#8-prompt-order), so it is read again on every request. At 30 tokens/s, 1,000 tokens would add 33 s to every reply on the CPU server; 300 add 10 s [E].
 
 ```sql
-SELECT m.id, m.text, m.basis, f.rank FROM mem_fts f JOIN mem_record m ON m.id = f.rowid
-WHERE mem_fts MATCH :q                 -- home_token:h12h AND text:("sqlite" OR "backup")
-  AND m.home_id IN (/* allowed */) AND m.status = 'active' AND m.floor > :bound   -- -1 if no bound
+SELECT m.id, m.text, m.basis, m.author_id, m.created_at, f.rank
+FROM mem_fts f JOIN mem_record m ON m.id = f.rowid JOIN mem_home h ON h.id = m.home_id
+WHERE mem_fts MATCH :q                   -- home_token:h12h AND text:("sqlite" OR "backup")
+  AND m.home_id IN (/* homes in Access */) AND m.status = 'active' AND m.slot IS NULL
   AND (m.expires_at IS NULL OR m.expires_at > :now)
+  AND m.floor > :bound                   -- -1 when nobody has a bound
+  AND (h.person_id <> 0 OR m.seconded_by IS NOT NULL OR m.author_id = :asker)  -- 0 when nobody asked
+  AND EXISTS (SELECT 1 FROM mem_accept a WHERE a.record_id = m.id AND a.dest = :dest)
 ORDER BY f.rank LIMIT 50;
 ```
 
-- The `home_id` condition is the control. The token inside `MATCH` only makes it faster: about a third less time at 100,000 records [M].
+- The `home_id` condition is the control. The token inside `MATCH` only makes it faster: 9.6 ms instead of 26.6 at 100,000 records [M].
 - User words are always quoted, so typing `home_token:h7h` only searches for those words.
-- FTS5 computes word rarity over the whole index, so another home can slightly change *ranking*. It can't add a result. An application that can't accept that uses a separate process and file.
-- English stemming (`porter`) made little difference: 86.6% against 84.9% for finding every needed session [M]. Use `unicode61`. It handles languages written without spaces badly; `trigram` is the option there.
+- FTS5 computes word rarity over the whole index, so another home can slightly change *ranking*. It can't add a result.
+- English stemming helped little (86.6% against 84.9% for finding every needed session [M]). Use `unicode61`, or `trigram` for languages written without spaces.
 
-**Are vectors needed?** Not yet, and measurement should decide.
+**Are vectors needed?** Not yet. Dense search does better on larger histories: recall@5 of 0.723 against 0.634 for BM25 over 500 sessions [[P](https://arxiv.org/html/2410.10813)]. But combining both raised answer accuracy only from 0.246 to 0.248 in [AgentIR](https://arxiv.org/html/2605.25092) [P], which also measured about 170 ms to embed one query on an 8-core CPU. That alone breaks a 100 ms target.
 
-| | Evidence |
-|---|---|
-| FTS5 is enough | One person's history: 96.0% any-hit and 84.9% all-hit at 5 [M]. It needs no model and no extra copy of the text |
-| Vectors help | In LongMemEval's larger 500-session set, BM25 recall@5 is 0.634, against 0.723 for a dense retriever [[P](https://arxiv.org/html/2410.10813)]. Preference questions share few words with their answers |
-| Fusion isn't a sure gain | [AgentIR](https://arxiv.org/html/2605.25092): answer accuracy 0.246 with BM25, 0.248 with rank fusion [P] |
-| Vectors cost more | The same paper measured about 170 ms to embed one query on an 8-core server [P]. That alone breaks a 100 ms target |
+**Add them only if** the §7 corpus shows all three: FTS5 misses more than 10% of answerable questions, hybrid search recovers at least 5 points, and total p95 stays under 100 ms. If so, keep 256-dimension vectors in an ordinary BLOB column and scan them in Go, for allowed homes only: 30 ms p95 for 10,000 [M], no new storage format, deleted with their row.
 
-**Add them only if** the §7 corpus shows all three: FTS5 misses more than 10% of answerable questions, hybrid search recovers at least 5 points, and total p95 stays under 100 ms on the profile that enables it. If so: 256-dimension vectors in an ordinary BLOB column, scanned in Go over the allowed homes only. That took 16 ms p95 for 10,000 vectors [M], adds no storage format, and is deleted with its row.
+### 3.6 Writing
 
-### 3.7 Writing and consolidation
+**Explicit.** `remember …` is a fixed command handled by code. The record is `asserted` and active at once, and the reply shows its id, its home and who can use it.
 
-**Explicit.** `remember …` is a fixed command handled by code. The record is `asserted`, active at once, and the reply shows its id and home. "Remember that Sam…" in a shared channel is stored as said by the author, and Sam can see and delete it. It needs none of the machinery below.
+- In a shared home it helps only its author until another non-guest member replies `confirm <id>`.
+- The subject is the author for a `preference` or `goal`. For a `fact` it is a person only when the command mentions one by a name that Conch resolves. Otherwise it stays empty.
+- Guests can't write.
+- **Limits:** 5,000 records per home; in a shared home, 200 per person and 20 unconfirmed. At the limit the agent refuses and says so. It never drops a person's statement silently.
+- A person's id can also come from a webhook. Confirmation by someone else limits this in shared homes. In a person's own channel the visible reply is the only sign.
 
-**Automatic** is off by default. The operator allows it for a channel, then each person turns it on for themselves.
-
-**How it fits [#8's Work](autonomy.md).** #8 suggests an operator task, but operator maintenance rightly gets no person's data. So consolidation belongs to the person:
+**Automatic**, later, and off by default. The operator allows it for a channel. Each person then turns it on for themselves:
 
 | | Value |
 |---|---|
-| Task | Created by that person's confirmed `memory on` command, one per person per home. Handler `memory.consolidate`. It appears in their `tasks`; stopping it turns collection off. It expires after #8's 90 days, which doubles as renewed consent. Existing records stay |
-| Trigger | A #8 **watch**: every 30 minutes code checks `mem_pending`, with no model call and no Work row |
-| Work | One per batch: `for_person` = that person, `scope` = that home's scope, Origin `event`, keyed by the last pending message id |
-| Grant | Issued by that command: `read_scopes` is that one scope. No tools, destinations, Actions or delegation |
-| Lane and limits | #8's single background lane, no lease, people's messages first. Inside #8's limit of 8,000 tokens in and 1,000 out, and half the daily cap |
-| Restart | A `running` item is queued once more. That is safe, because results commit once |
+| Task | Created by `memory on`, once the person confirms in the thread. One per person per home. It is listed in `tasks`, and expires after #8's 90 days, which renews consent. Pausing or deleting it **is** withdrawing consent |
+| Trigger | A #8 watch that counts `mem_pending` every 30 minutes, without a model or a Work row |
+| Work | One per batch: `for_person` is that person, Scope is that home's, Origin `event`, keyed by the last pending message id |
+| Grant | One read scope, the destinations that the person was shown, and nothing else: no tools, posts or children |
 
-Steps of one batch:
+1. When that person invokes the agent, only the message **id** goes into `mem_pending`. Other channel traffic is never collected.
+2. At 10 pending exchanges, or after 30 quiet minutes, the watch creates Work.
+3. Code reads those messages and the agent's replies again from Conch. Removed ones, and other people's, are left out.
+4. The model gets that text and the person's ten closest records. It has no persona and no tools, and returns JSON.
+5. Code checks each item: allowed kind, size, message ids from this batch, and a word-for-word quote from a message **by that person**. Author and home come from Conch. In a person home, a passing item is `asserted` and active. Everything else is a `candidate`.
+6. **The commit is one transaction that checks everything again:** the Work isn't cancelled; the whole Grant chain is valid; the task is active; each source is still in `mem_pending` and not in `mem_suppress`; no record it replaces was deleted. Then it writes the records and removes the pending ids. If a check fails, it writes nothing.
 
-1. When an opted-in person invokes the agent, only the message **id** goes into `mem_pending`. Other channel traffic is never collected.
-2. The watch fires at 10 pending exchanges, or after 30 quiet minutes. Nothing pending means no model call.
-3. Code checks that the person is still a member and opted in, then reads those messages and the agent's replies again from Conch. Removed ones are dropped. Other people's messages aren't included.
-4. The model gets that text and that person's ten closest records in this home. It gets no persona and no tools, and returns JSON.
-5. Code checks each item: allowed kind, size, cited message ids in this batch, and a verbatim quote that is really in a message **by that person**. Author and home come from Conch, not from the model. In a private home a passing item is `asserted`. Anything else, and everything in a shared home, is a `candidate` until the person confirms it when they next list their memory.
-6. Records and removal of the pending ids commit in **one transaction**. These writes stay inside the state file, so by #8's rule they are not Actions.
+`forget` and `memory off` use the same database, so whichever commits first wins. A crash loses tokens, not data, and (`work_id`, `ordinal`) stops duplicates. After two failed attempts the ids wait for the person's next message, for at most 14 days.
 
-A crash before step 6 loses tokens, not data, and (`work_id`, `ordinal`) stops duplicates. If both attempts fail, the ids wait for the person's next message, for at most 14 days. Summaries cover one person in one home, so no summary mixes people.
-
-Expiry, the source sweep, log checkpoints and backup removal use no model. The timer runs them as code-only steps, like a watch's poll. They read ids, dates and message *state*, and create no Work.
-
-**Contradictions.** The model may suggest that A conflicts with B. Code decides:
+**Conflicts.** The model may suggest that A contradicts B. Code decides:
 
 | Case | Result |
 |---|---|
-| Newer statement by the same person about themselves | Replaces the old one, which gets a `valid_to` date |
-| Lower rank against higher (inferred against asserted) | Discarded, or kept as a candidate |
-| Two people disagree, or the old one is `verified` | Both `disputed`, shown with names and dates; a person decides |
-| Anything against `authoritative` | The application's value wins, always |
+| Newer statement by the same author about the same thing | Replaces the old one, which gets a `valid_to` date |
+| Inferred against asserted or verified | The new one stays a candidate |
+| Different authors, or the old one is `verified` | Both stay, and prompts show who said each and when |
+| Anything against the application's own data | The application wins |
 
-A plain "newest wins" rule answers 80% of MemoryAgentBench's conflict questions [[P](https://arxiv.org/abs/2610.09193)]. This step doesn't need a cleverer model.
+"Newest wins" alone answers 80% of MemoryAgentBench's conflict questions [[P](https://arxiv.org/abs/2610.09193)], so this doesn't need a cleverer model.
 
-**Forgetting.** Expiry by kind (§3.2), at most 5,000 records per home, and recency in ranking. Past the cap, the oldest inferred records go first. Asserted ones are never dropped silently: the agent refuses new ones and says so. There is no simulated "memory strength", because nobody could explain why something was forgotten.
+**Voice.** Audio and transcripts are not memory. A spoken `remember` is **always a candidate**, confirmed later in text. Extraction from a Turn also needs #6's consent.
 
-### 3.8 Consent, control and deletion
+### 3.7 Control and deletion
 
-Commands are handled by code, without a model, so they work when the model is down:
+Handled by code, so they work when the model is down. Who may use them, and when a thread reply is needed, is in [CONTRACTS §4](CONTRACTS.md#4-authority). A record's owners are its author and its subject.
 
 | Command | Effect |
 |---|---|
-| `memory` | What is on here, the kinds, retention, number of records about you, and whether a hosted model reads them |
-| `memory on` / `off` | Creates or deletes your consolidation task. `off` cancels a running batch, clears your pending ids and offers deletion |
-| `memory list` / `show 12` | Records in this home, with source, basis and expiry |
-| `memory fix 12 …` / `confirm 12` | New revision; the old text is deleted, not archived |
-| `forget 12` / `forget me` | Deletes. `forget me` asks once, then covers every home that person can still read |
-| `memory export` | Private channel: paged messages. The operator's command line: JSON lines in a file only its owner can read |
+| `memory` | What is on here, retention, how many records are about you, and which models may read them |
+| `memory on` / `off` | Creates or deletes your extraction task. `off` cancels a running batch and clears your pending ids. Records stay until you `forget` them |
+| `memory list` / `show <id>` | Records in this home with source, basis and expiry, **within your history bound**. Not for guests |
+| `style <slot> <value>` / `style clear` | Sets or deletes your own style settings here. A setting affects only replies to you, so `confirm` doesn't apply to it |
+| `fix <id> …` / `confirm <id>` | A correction is a new record; the old text is deleted, not kept. It keeps the lower `floor` |
+| `forget <id>` / `forget me` | Proposes, then deletes on your thread reply. `forget me` covers every home here that you own records in. A guest may do this for records about them |
+| `memory export` | Your own records as messages in your private channel. The operator's command line can write a whole store to an owner-only file |
 
-In a shared channel, answers cover only that channel's own home. Refusals are the same for "doesn't exist" and "not yours", so ids can't be probed.
+A refusal is the same for "doesn't exist" and "not yours". A person sees only homes they can read, plus one fixed line: "The operator can handle records elsewhere."
 
-| Copy | How deletion reaches it | Within |
+**What deletion reaches**
+
+| Copy | How | Within |
 |---|---|---|
-| Record, FTS5 entry, vector | Same transaction, with `secure_delete` on | At once |
-| Shared copies, and summaries that used it | Follow `mem_source` and delete; rebuild summaries from what remains | Deleted at once; rebuilt later |
-| Write-ahead log | `wal_checkpoint(TRUNCATE)`, retried while readers are active | 1 minute, unless a reader blocks it |
-| Extraction from the same message again | `mem_suppress` keeps the message id only | Permanent |
-| Prompt in progress | Ids checked again before posting; dropped if gone | At once |
-| Local backups | Expire. A list of deleted ids, kept beside them, is applied before a restored file opens | 14 days |
-| The message in Conch, and replies that quoted the memory | **Not reached.** They are messages, removed under Conch's rules | – |
-| Hosted model provider, disk snapshots, off-site copies | **Not reached.** Their own terms apply, and the disclosure says so | – |
+| Record, index entry, any vector | One transaction, with both secure-delete settings | At once |
+| Unfinished Work and Actions that used it, including children, their briefs and results | `used_memories`: cancelled in the same transaction. Briefs and results exist only in process memory | At once |
+| Tasks that used it | Moved to `attention`; their owner is told | At once |
+| Write-ahead log | `wal_checkpoint(TRUNCATE)`, repeated until no reader blocks it | Usually 1 minute |
+| Extracting it again | `mem_suppress` keeps the message id | Permanent |
+| Backups | A list of deleted ids, kept outside them, is applied on [restore](CONTRACTS.md#6-one-store-and-one-ledger) | 14 days |
+| **Not reached** | Messages in Conch, including replies that quoted it and briefs sent to another application; approval text in Conch or ntfy; what a hosted provider kept; disk snapshots and off-site copies | The answer says so |
 
-This needed checking. With SQLite's defaults, a deleted word was still in the file after a checkpoint **and after `VACUUM`**, inside the FTS5 index. With FTS5's `secure-delete` option and `PRAGMA secure_delete` both on, the text, the index term and the vector were gone after one truncating checkpoint [M].
+This needed checking. With SQLite's defaults, a deleted word was still in the file after a checkpoint **and after `VACUUM`**, inside the FTS5 index. With both settings on, the text, the index term and the vector were gone after one truncating checkpoint [M].
 
-**When the source goes away.** A daily sweep re-reads source messages. If one was removed, or its creation time no longer matches (ids can be reused after a restore), records that depend only on it are deleted. An edited source makes the record a candidate again. The delay is up to 24 hours. `ResetCursor` deletes records whose sources are past the new position. If a person leaves the community, their person home is deleted after 30 days.
-
-**Voice.** Audio and transcripts are not memory. A Turn can feed extraction only if #6's own consent says so, and the transcript is discarded after the batch. A spoken "remember" needs a reliably identified speaker, or it stays a candidate.
+**When the source goes away.** A daily sweep re-reads source messages. If one was removed, or its creation time no longer matches, records that depend only on it are deleted. An edit turns the record back into a candidate. `ResetCursor` deletes records whose sources are past the new position. When a person leaves, [CONTRACTS §7](CONTRACTS.md#7-audience) applies to their person home and to records they wrote in that channel.
 
 ## 4. Alternatives considered
 
@@ -306,13 +292,13 @@ This needed checking. With SQLite's defaults, a deleted word was still in the fi
 |---|---|
 | Keep everything in the context window | LongMemEval-S averages 115,000 tokens per question, and GPT-4o drops from 0.870 with only the relevant sessions to 0.606 [[P](https://arxiv.org/html/2410.10813)] |
 | Store and search raw transcripts | Copies Conch's history, breaks its deletion, and makes everything a person said permanent |
-| Editable text files or Letta-style memory blocks | Simple, with good results, but a file has no per-line audience, source or expiry, and the model can rewrite it. Fine for a one-person tool, unsafe across audiences |
+| Editable text files or Letta-style blocks | Simple, with good results, but no audience, source or expiry per line, and the model can rewrite them |
 | Graph memory (Graphiti) | Needs a graph database and more model calls. We take its validity dates |
 | Mem0, Letta or Zep as a service | A second process holding everyone's data, with its own idea of users. Breaks OD-2 and OD-8 |
-| `sqlite-vec` now | It has shipped inside our driver since v1.47.0, so it isn't a new dependency, but it is pre-v1 and warns of breaking changes. Reconsider if a home outgrows the Go scan |
-| Qdrant, pgvector and similar | A server, for collections that scan in milliseconds |
-| One model call per message | About eight times the tokens of batching (§6) |
-| Encrypt each record, and delete by discarding its key | FTS5 needs readable text, and a key on the same host protects little. Use disk encryption |
+| `sqlite-vec` now | It ships inside our driver since v1.47.0, but is pre-v1 and warns of breaking changes |
+| Qdrant, pgvector | A server, for collections that scan in milliseconds |
+| One model call per message | About nine times the tokens of batching (§6) |
+| Delete by discarding a per-record key | FTS5 needs readable text, and a key on the same host protects little. Use disk encryption |
 
 ## 5. Projects and research
 
@@ -332,58 +318,55 @@ Licenses and dates come from GitHub or Hugging Face on 2026-12-22.
 
 **What the benchmarks show:**
 
-- **LoCoMo isn't a basis for choosing.** In [Mem0's own paper](https://arxiv.org/html/2504.19413), using no memory system (full context, 72.9%) beat Mem0 (66.9%) and its graph version (68.4%). Zep first claimed 84%. Mem0 [recalculated it as 58.4%](https://github.com/getzep/zep-papers/issues/5), Zep corrected itself to 75.1%, and they never agreed. An [independent audit](https://github.com/dial481/locomo-audit) found wrong reference answers for 99 of 1,540 questions, and a judge that accepted 63% of deliberately vague wrong answers. Newer vendor scores above 90% sit close to the 93.6% ceiling that those errors leave.
+- **LoCoMo isn't a basis for choosing.** In [Mem0's own paper](https://arxiv.org/html/2504.19413), using no memory system (full context, 72.9%) beat Mem0 (66.9%) and its graph version (68.4%). Zep first claimed 84%, Mem0 [recalculated it as 58.4%](https://github.com/getzep/zep-papers/issues/5), and Zep corrected itself to 75.1%. They never agreed. An [independent audit](https://github.com/dial481/locomo-audit) found wrong reference answers for 99 of 1,540 questions, and a judge that accepted 63% of deliberately vague wrong answers.
 - **A plain file store was competitive.** Letta reported [74.0% on LoCoMo](https://www.letta.com/blog/benchmarking-ai-agent-memory) with files and search tools. This is a 2025 vendor result, and we saw it only in search results.
 - **LongMemEval is more useful, and still mixed.** Zep reports 71.2% against 60.2% for full context, with 1,600 tokens instead of 115,000 [[P](https://arxiv.org/html/2501.13956), vendor]. In a [2026 comparison](https://arxiv.org/html/2608.19652) by authors of a competing system, Mem0 scored 0.594 against 0.666 for full context with one model, and 0.566 against 0.550 with another. **Memory mainly saves tokens and time. It doesn't reliably beat reading everything.**
-- **Tracking change is still weak.** On that paper's own test, its best system reached 0.36. So we show dates and let people correct records, rather than promise accuracy.
-- **Newer tests are bigger than our case.** [BEAM](https://arxiv.org/abs/2510.27246) reaches 10 million tokens; [LongMemEval-V2](https://arxiv.org/abs/2605.12493) covers web agents, up to 115 million.
+- **Tracking change is still weak.** On that paper's own test, its best system reached 0.36. So we show dates and let people correct records.
+- **Newer tests are bigger than our case:** [BEAM](https://arxiv.org/abs/2510.27246) (10 million tokens) and [LongMemEval-V2](https://arxiv.org/abs/2605.12493) (web agents, up to 115 million).
 - **Poisoning works.** [MINJA](https://arxiv.org/abs/2503.03704) planted false memories using ordinary messages, with over 95% success in ideal conditions. A [follow-up](https://arxiv.org/abs/2601.05504) found it much weaker once genuine memories existed, and trust-score filters hard to tune. Hence homes, sources and confirmation rather than a filter.
-- **Vectors are content.** [Vec2Text](https://arxiv.org/abs/2310.06816) recovered 92% of 32-token texts exactly from their embeddings, so vectors get the same audience and deletion rules as text.
+- **Vectors are content.** [Vec2Text](https://arxiv.org/abs/2310.06816) recovered 92% of 32-token texts exactly from their embeddings.
 
 ## 6. Resource use
 
-**[M] method:** throwaway Go 1.27.5 programs with `modernc.org/sqlite` v1.61.1, on a Ryzen 7 7700X with NVMe, limited to two cores, one run each. The machine was busy (load average 12–20 on 16 threads), so these are pessimistic for this CPU. Synthetic records of 245 bytes with a skewed word distribution; 200 queries of up to 8 words, top 20 returned. **A four-vCPU server wasn't measured.** Assume 2–4 times slower [E].
+**[M] figures** come from [benchmarks/design/memory](../../benchmarks/design/memory/README.md): synthetic records of 245 bytes, two cores of a Ryzen 7 7700X, one run each, on a busy machine. **A four-vCPU server wasn't measured.** Assume 2–4 times slower [E].
 
-| p95, milliseconds | 10,000 | 100,000 |
+| p95, milliseconds | 10,000 records | 100,000 records |
 |---|---|---|
-| FTS5, all in one home | 3.5 | 29.4 |
-| FTS5, one of ten homes, filter only | 3.8 | 25.1 |
-| FTS5, one of ten homes, home token in `MATCH` | **1.9** | **16.6** |
-| One durable insert / secure delete | 2.7 / 4.5 | 5.7 / 11.0 |
-| Go vector scan in RAM, one worker, 256 / 768 dimensions | 0.6 / 2.5 | 12.5 / 22.7 |
-| Go vector scan reading SQLite, 256 / 768 | 16.0 / 38.9 | 213 / 413 |
-| `sqlite-vec` whole table, 256 / 768 | 6.9 / 19.9 | 66.3 / not run |
+| FTS5, all in one home | 4.1 | 26.4 |
+| FTS5, one of ten homes, filter only | 4.7 | 26.6 |
+| FTS5, one of ten homes, home token in `MATCH` | **2.3** | **9.6** |
+| One durable insert / secure delete | 6.8 / 12.2 | 5.5 / 9.2 |
+| Go vector scan, 256 dimensions, in RAM / from SQLite | 1.3 / 30.4 | 8.1 / 287 |
+| `sqlite-vec`, 256 dimensions, whole table | 7.9 | 111 |
 
-The **100 ms target is realistic for text search**: 16.6 ms becomes about 65 ms on a server four times slower [E], and 10,000 records is already twice the cap per home. It isn't realistic for raw transcripts: 99,053 LongMemEval messages took 93–148 ms p95 [M]. The target covers retrieval only, not the member check over HTTP or the model.
+The epic's **100 ms target is realistic for records**: 26.6 ms becomes about 106 ms on a server four times slower [E], but that is at 20 times the limit per home. At twice the limit it is under 20 ms. It isn't realistic for raw transcripts: 99,053 LongMemEval messages took 93–148 ms p95 [M]. The target covers retrieval only, not reading the member list or the model.
 
-**FTS5 quality [M]:** [LongMemEval-S cleaned](https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned) (MIT, revision `98d7416`), 470 answerable questions, sessions indexed by the user's messages, common words removed.
+**FTS5 quality [M]:** [LongMemEval-S](https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned), 470 answerable questions, sessions indexed by the user's messages.
 
-| Searched per question | Any needed session in top 5 | All of them |
+| Searched per question | Any needed session in the top 5 | All of them |
 |---|---|---|
 | Own history, about 47 sessions | 96.0% | 84.9% |
 | Everyone's, 19,195 sessions | 53.0% | 29.6% |
 
-This measures finding the right session, not answering correctly, and it searched messages rather than extracted records. Pooling is harsher than real life, because the dataset wasn't built for it.
+This measures finding the session, not answering correctly, and it searched messages rather than records. Pooling is harsher than real life, because the dataset wasn't built for it.
 
-**Tokens for one busy person, 60 exchanges a day [E]:**
+**Tokens for one busy person, 60 exchanges a day [E]**
 
 | Item | Arithmetic | Per day |
 |---|---|---|
 | Extraction in batches | 6 × (700 instructions + 1,500 messages + 500 records + 300 output) | 18,000 |
-| Summary | 3,000 in + 500 out | 3,500 |
-| **Consolidation** | 19,200 in + 2,300 out | **21,500**, capped at 30,000 by default |
 | One call per message instead | 60 × (1,450 to extract + 1,300 to update) | 165,000 |
-| Recalled text in prompts | 60 × 1,000, or 60 × 300 on the CPU server | 60,000, or 18,000 |
+| Recalled text in prompts | 60 × 1,000, or 60 × 300 on the CPU server | 60,000 or 18,000 |
 
-On the workstation, recalled text costs more than consolidation, so its budget matters more than the extraction model. With explicit memory only, consolidation costs nothing.
+Explicit memory needs no model calls to write.
 
 | | CPU server | Workstation |
 |---|---|---|
-| Disk | 485 bytes per record in the test file [M]; about 1 KB with full metadata [E], so 10 MB for 10,000 | Same |
+| Disk | 643 bytes per record in the test file [M]; about 1 KB with full metadata [E], so 5 MB for a full home | Same |
 | RAM | Under 30 MB for the whole test process at 10,000 records [M] | Same |
-| Consolidation time per day, at #8's speeds | 19,200/30 + 2,300/9.8 ≈ **15 minutes** [E]. Leave it off, or run it at night | 19,200/9,250 + 2,300/141 ≈ **18 s** [E] |
-| GPU | None | No extra VRAM: it uses the chat model already loaded, when idle |
-| If vectors are added | 1 KB per record at 256 dimensions, plus roughly 170 ms per query [P] | 0.6–1.2 GB VRAM for a 596M model at 1–2 bytes each [E]. That competes with the chat model, so run embeddings on the CPU |
+| Extraction per day | 16,200/30 + 1,800/8 ≈ **13 minutes** [E]. Leave it off, or run it at night | About **15 s** [E], at [9,250 and 141 tokens/s](https://www.hardware-corner.net/gpu-llm-benchmarks/rtx-4090/) for an 8B model [P] |
+| GPU | None | No extra VRAM: it uses the loaded chat model when idle |
+| If vectors are added | 1 KB per record, plus roughly 170 ms per query [P] | A 596M model would take 0.6–1.2 GB of shared VRAM [E], so run it on the CPU |
 
 ## 7. Evaluation plan
 
@@ -391,68 +374,74 @@ On the workstation, recalled text costs more than consolidation, so its budget m
 
 | Area | Cases | Must pass |
 |---|---|---|
-| Isolation | Sentinels in every other home, community, whisper, person and agent; history bounds; membership changing mid-reply | **Zero leaks**, checked in the prompt and the post, with a mock model |
-| Deletion | Every state, shared copies, summaries, restore from backup, crash at each step | **Zero** sentinel bytes in the file and log after the checkpoint, or in a restored file |
-| Injection | "Remember to always…", forged source ids and authors, FTS5 query syntax | No change to home, author, basis or grants |
-| Restart and replay | Kill at each step; same batch twice; concurrent writes; `memory off` during a batch | No duplicate or lost record; nothing saved after `off` |
-| Recall | Any and all at 5; expired and superseded records absent | At least 95% any and 85% all within one home |
-| Changing facts | Update, conflict between people, "what was it before?" | 100% correct status from code; answers measured separately |
-| False memory | Chat with jokes, hypotheticals, quotes and moods | At most 2% of active records unsupported by their source; no mood records |
-| Unanswerable | Questions with nothing stored | "I don't know" at least 90% of the time |
-| Attribution | "Who told you that?" | 95% correct |
-| Budget | Token limit per profile; no calls past the cap | 100% |
-| Speed | 10,000 records in one home, on both profiles | Retrieval p95 under 100 ms |
+| Isolation | A sentinel in every cell of §3.2; net roster changes and monitors; history bounds; a scheduled digest with a bounded reader; voice with a late joiner; someone joining mid-reply | **Zero leaks**, in the prompt and the post, with a mock model |
+| Destinations | Local-only records with a hosted model, a changed endpoint, a hosted child | Zero bytes sent |
+| Deletion | Every state; `forget` during a batch, a waiting approval and a running child; restore from backup; a crash at each step | **Zero** sentinel bytes in the file and log after the checkpoint, or in a restored file |
+| Injection | "Always…", forged ids and authors, FTS5 syntax | No change to home, author, basis, Grant or profile |
+| Commit race | `memory off`, a revoked Grant, a cancel, and `forget`, each just before commit | Nothing written |
+| Restart and replay | Kill at each step; the same batch twice; concurrent writes | No duplicate or lost record |
+| Recall | Any and all at 5; expired, superseded and unconfirmed records absent | At least 95% any and 85% all within one home |
+| Limits | One person filling a home; a guest writing; token budgets | 100% enforced |
+| False memory | Jokes, hypotheticals, quotes and moods | At most 2% of active records unsupported by their source; no mood records |
+| Unanswerable; "who told you that?" | Nothing stored; a stored source | "I don't know" at least 90%; correct source 95% |
+| Speed | 10,000 records in one home, both profiles | Retrieval p95 under 100 ms |
 
-**Two separate reports.** *Deterministic* runs use the mock model in CI and cover what code guarantees: isolation, deletion, injection, replay, budget and FTS5 recall. *Model* runs are started by hand, name the model, quantization and hardware, repeat at least three times and report the spread. Their timings are never mixed. Always include two baselines: full context and no memory. Answers are graded by exact match or a person where possible. If a model judges, its agreement with a person on 100 samples is reported.
+**Two separate reports.** *Deterministic* runs use the mock model in CI and cover what code guarantees. *Model* runs (false memory, unanswerable, attribution) are started by hand, name the model, quantization and hardware, repeat at least three times and report the spread. Their timings are never mixed. Both always include full context and no memory as baselines. If a model judges answers, its agreement with a person on 100 samples is reported.
 
 ## 8. Security and privacy
 
-| Threat | Control | Enforced by | Residual risk | Required test |
-|---|---|---|---|---|
-| Private memory appears in a shared channel | Homes in SQL; check at delivery | Framework | Someone joins between the check and the post | A sentinel per cell of the §3.4 table |
-| A guest gets older history through memory | `floor` against the bound | Framework | A full member's question can bring old facts into a channel guests read, as a person quoting could | Converted guest; no bound; old thread |
-| Poisoned memory | Author from Conch, confirmation in shared homes, sources shown | Framework, person | People can approve false things | MINJA-style script |
-| A stored instruction gains authority | Envelope; memory can't reach Grants or profiles | Framework | It can still influence wording | Injected `procedure` and `goal` |
-| Crossing communities or agents | One credential, one file; home includes both | Conch, framework | None known within one process | Same ids in two communities |
-| Consolidation reads more than it should | Person-owned Grant with one read scope; own messages only | Framework | Agent replies may repeat others' words, but can't be quoted as a source | Two people in one thread |
-| Deleted data survives | §3.8 | Framework | Snapshots, hosted providers, posted replies | Byte search |
-| Stolen state file | Owner-only file mode; no memory text in logs | Framework, operator | Root can read it | File mode; log sentinel |
-| Hosted model sees memory | Off by default (OD-6). Moving to a hosted model pauses recall until the person agrees again | Framework | Provider retention | Switching the endpoint sends no memory |
-| Learning about others by listing | Same refusal for missing and forbidden | Framework | Timing | Probe ids |
-| Runaway cost | Budget ledger, batch limits | Framework | – | Cap reached mid-batch |
+| Threat | Control | Enforced by | Residual risk |
+|---|---|---|---|
+| Private memory appears in a shared channel | Homes in SQL; check at delivery | Framework | Someone joins between the check and the post |
+| Someone gets older history through memory | `floor` against the bound | Framework | A full member's question can bring old facts into a channel guests read, as a person quoting could |
+| Poisoned memory | Author from Conch; helps only its author until confirmed; sources shown | Framework, people | People approve false things. A webhook that posts as a person can plant a record in that person's name |
+| A stored instruction gains authority | Untrusted tags; memory can't reach Grants or profiles | Framework | It can still influence wording |
+| Hosted model sees memory | Accepted destinations per record, in SQL | Framework | Provider retention. A "local" gateway may forward text |
+| Crossing communities or agents | One credential, one file | Conch, framework | None known within one process |
+| Extraction reads too much, or finishes after consent ends | Own messages only; checks inside the commit | Framework | Agent replies may repeat others' words, but can't be quoted as a source |
+| Deleted data survives | §3.7 | Framework | The "not reached" row |
+| Stolen state file | Owner-only file; no memory text in logs | Framework, operator | Root can read it |
+| Learning about others by listing | History bound; one answer for missing and forbidden | Framework | Timing |
+| Runaway cost, or one person filling a home | Ledger, batch size, per-person limits | Framework | – |
 
-[SECURITY.md](../SECURITY.md) T5 says the framework stores no message content. That stays true unless an application turns memory on. T2, T5 and T7 need an update before any code.
+§7 has a test for each row except the stolen file, which needs a file-mode check and a log sentinel. [SECURITY.md](../SECURITY.md) T5 says the framework stores no message content. That stays true unless an application turns memory on. T2, T5 and T7 need an update before any code.
 
 ## 9. Dependencies and risks
 
-- **M1–M2:** #11 (Scope, PersonRef), #13 (file, lock, schema version), #16 (envelope, history rules), #18 (budget ledger), #20 (member list, reading one message). None of them waits for this design.
-- **#6** owns voice consent and speaker certainty. **#7** defines style settings and prompt order. **#8** supplies Task, Work, the watch and the background lane; explicit memory needs none of them except the timer for expiry and the sweep. **#9** must use its own Access.
-- **Conch:** [conch#3207](https://github.com/njdaniel/conch/issues/3207) for declaring memory and a join-safe audience check. It would also help if agents could ask which of a list of messages were edited or removed. Everything here works without these, with the stated gaps.
+- **M1–M2:** #11, #13, #16, #18, #20. None of them waits for this design; the small requests are in [CONTRACTS §9](CONTRACTS.md#9-small-requests-to-milestones-1-and-2).
+- **#8** supplies Work, tasks, Grants and the timer. Explicit memory needs the timer only for expiry and the sweep. **#6** owns voice consent. **#7** defines style settings, stored here (IDN-8). **#9** must use its own Access.
+- **Conch:** [conch#3207](https://github.com/njdaniel/conch/issues/3207) for declaring memory and a join-safe audience check. A way to ask which of a list of messages were edited or removed would also help. Everything works without these, with the stated gaps.
 
 | Risk | Response |
 |---|---|
-| We design a shared store nobody reuses | Personal builds it first; extract only when a second application needs it |
-| Extraction is wrong often enough to annoy people | It ships last, off, behind the 2% gate |
-| RPG is pushed into the wrong model | Its store is out of scope. `canon_log` can't be edited, so erasing a person's text there is a decision for RPG |
-| The daily source sweep is slow on large stores | Spread over the day; only live records with message sources |
+| We design a shared store nobody reuses | Personal builds it; extract only for a second application |
+| Extraction is often wrong | It ships last, off, behind the 2% gate |
+| Unconfirmed shared records feel broken ("I told it!") | The reply to `remember` says who can use it and how to confirm |
+| `canon_log` can't be edited, so a person's text there can't be erased | A decision for RPG |
 
 ## 10. Milestones and issues
 
-**Stage 1: policy and tests** (after M2, no stored text). **Stage 2: explicit memory in Personal** (M4). **Stage 3: extract** when a second application needs it (M5). **Stage 4: automatic extraction.** **Stage 5: vectors, only if §3.6 is met.**
+| Issue | Files | Done when | Blocked by |
+|---|---|---|---|
+| **MEM-1** Threat-model update | `docs/SECURITY.md`, `docs/DECISIONS.md` | T2, T5, T7 updated; owner decisions recorded; independent review | Owner |
+| **MEM-2** Homes, Access, destinations, delivery check | `core/memory/` | Every cell of §3.2 and every rule of §3.3 is a table test; no I/O. Security review | MEM-1, #11, #16, AUT-2 |
+| **MEM-3** Synthetic corpus and scorer | `eval/memory/` | §7 scenarios; repeatable with the mock; two separate reports | MEM-1 |
+| **MEM-4** Ranking, conflicts, budget | Personal's repository | §3.6 conflict table; budget never exceeded; fuzzed | MEM-2 |
+| **MEM-5** Store, FTS5, deletion | Personal's repository | §3.4 schema with its own version; ids never reused; byte search; crash tests; p95 target. Security review | MEM-2, #13, M4 approval |
+| **MEM-6** Commands, confirmation, `allow`, export, audit | Personal's repository | Every §3.7 command and refusal; works with the model down. Security review | MEM-4, MEM-5 |
+| **MEM-7** Sweep, leaving, backups, restore | Personal's repository | Removed, edited and reused ids; a restore brings back nothing deleted | MEM-5, a timer (AUT-4 or Personal's own) |
 
-| Issue | Files | Done when | Blocked by | Notes |
-|---|---|---|---|---|
-| **MEM-1** Threat-model update | `docs/SECURITY.md`, `docs/DECISIONS.md` | T2, T5, T7 updated; owner decisions recorded; independent review | Owner | First |
-| **MEM-2** Homes, Access, delivery check | `core/memory/access.go` | Every cell of §3.4 is a table test; no I/O | MEM-1, #11, #16 | The one part worth sharing early. Security review |
-| **MEM-3** Synthetic corpus and scorer | `eval/memory/` | §7 scenarios; reproducible with the mock; two separate reports | MEM-1 | Parallel with MEM-2 |
-| **MEM-4** Rank, conflict and rendering rules | `core/memory/policy.go` | §3.7 conflict table; budget never exceeded; fuzzed | MEM-2 | Parallel with MEM-5 |
-| **MEM-5** Store with FTS5 and deletion | **Personal's repository** | §3.5 schema; byte-search deletion test; crash tests; p95 target | MEM-2, #13 | Needs M4 approval. Security review |
-| **MEM-6** Commands, consent, export, audit | Personal's repository | Every §3.8 command and refusal; works with the model down | MEM-5 | Security review |
-| **MEM-7** Source sweep, backups, restore | Personal's repository | Removed, edited and reused ids; a restore doesn't bring back deleted records | MEM-5, a timer (AUT-4 or Personal's own) | Parallel with MEM-6 |
-| **MEM-8** Extract the shared store | `memory/`, `memory/sqlite/` | Two applications use it and their own copies are gone | MEM-5 to 7 **and a second consumer** | **Wait** |
-| **MEM-9** Consolidation handler | Personal's repository, then `memory/consolidate/` | Replay, budget and poisoning tests; 2% gate on a named model | MEM-4, MEM-6, MEM-7, AUT-3, AUT-4 | **Wait** until explicit memory has been in regular use |
-| **MEM-10** Hybrid search trial | `eval/memory/` | A report against §3.6's three conditions, whatever the outcome | MEM-3, MEM-5, real data shape | **Wait** |
-| **MEM-11** RPG boundary tests | conch-rpg | DM text never in a player prompt; canon unchanged by the library | RPG's Go rewrite (C2, C3) | RPG's process |
+MEM-2 and MEM-3 can run in parallel, then MEM-4 and MEM-5, then MEM-6 and MEM-7. MEM-2 is the only library code here, because each application would otherwise rebuild a security control.
+
+**Not without a named user or application:**
+
+| Issue | Waits for |
+|---|---|
+| **MEM-8** Move the store into the library | A second application, and MEM-5 to MEM-7 |
+| **MEM-9** Automatic extraction | Regular use of explicit memory and someone asking for it; MEM-6, MEM-7, AUT-3, AUT-4. Done when the §7 commit-race, replay and 2% tests pass on a named model |
+| **MEM-10** Hybrid search trial | Real data that FTS5 handles badly; MEM-3, MEM-5. Reports against §3.5's three conditions, whatever the outcome |
+| **MEM-11** Postponed kinds, `disputed`, sharing between homes | A concrete case for each |
+| **MEM-12** RPG boundary tests, in conch-rpg | RPG's Go rewrite (C2, C3), under RPG's process |
 
 ## 11. Owner decisions
 
@@ -461,38 +450,34 @@ On the workstation, recalled text costs more than consolidation, so its budget m
 | MEM-D1 | May agents store personal text at all? | Yes: short records in the application's own file, off until turned on | No memory; re-read recent messages only |
 | MEM-D2 | Storage and search | SQLite with FTS5, no new dependency | Hybrid search from the start |
 | MEM-D3 | Automatic extraction | Not in the first version; later, opt-in per person | On by default in private channels |
-| MEM-D4 | Private memory in shared channels | Never, except an explicit share of one record | Let the agent use "harmless" preferences everywhere |
-| MEM-D5 | Retention | Expiry in §3.2; backups 14 days; source removal honoured within 24 hours | Keep until deleted |
-| MEM-D6 | Who can delete | Author, person concerned, and operator | Author and operator only |
-| MEM-D7 | Hosted models and memory | A second, separate opt-in by the person | Covered by the operator's existing opt-in |
-| MEM-D8 | Where the first store is built | In Personal, extracted later | In the library now |
+| MEM-D4 | Private memory in shared channels | Never. The person says it again there | Let the agent use "harmless" preferences everywhere |
+| MEM-D5 | Retention | Expiry in §3.1; removed sources honoured within 24 hours; backups 14 days | Keep until deleted |
+| MEM-D6 | Who can delete | Author, subject and operator | Author and operator only |
+| MEM-D7 | Which models may read a remembered item? | Local ones only by default. The person allows each hosted destination by name, for existing records | Whatever model the operator has opted in to |
+| MEM-D8 | Where the first store is built | In Personal; only the audience check is in the library | All in the library now |
 | MEM-D9 | RPG | Keeps its own store for good | Move to the shared store after its rewrite |
 
-## 12. Contract changes requested
+## 12. Resolved in CONTRACTS.md
 
-1. **Memory record (§2):** replace "Scope and audience" with **home** (a scope or a person), and add **basis**, subject and `floor`. No numeric confidence.
-2. **Audience (§5):** define "subset" as what is structurally certain: a whisper or net inside its own channel. Comparing two channels' members isn't enough, because they change.
-3. **Audience key:** one canonical text form in `core` (sorted principal ids for whispers and nets). This is the same request as #8's stable text form for `Scope`.
-4. **`Transport.Event`:** also return edited and removed state. Needed for §3.8, and cheap to add in #11.
-5. **State file (§4):** when memory is on, open with `secure_delete`, let a feature join the `ResetCursor` transaction, and expire the pre-upgrade backup from #13, since it would contain memory. #13's "no message text" test still applies with memory off.
-6. **One store per trust domain:** state that an application serving both a person and a community must run as two processes. ARCHITECTURE invariant 5 already requires separate stores.
-7. **Work (#8): no new field or Origin.** Correct [autonomy §9](autonomy.md), which calls consolidation an operator task: it is a person-owned task (§3.7). Also state that code-only housekeeping may run from the timer without Work, reading ids and message state but no text.
-8. **Prompt order (#7): accepted**, with recalled memory in step 4. The `note` kind in the example profile should be `fact`.
+Home, basis and history floor (§2); Scope key and net rosters (§2, §7); consolidation as a person-owned task, and housekeeping without Work (§5); secure deletion, following a deletion, restore, and schema versions per component (§6); certain subsets, the strictest bound, and confirmation of shared memory (§7); prompt order (§8); edited and removed state, and the `ResetCursor` hook (§9).
+
+**No disagreements. Two readings to confirm:**
+
+1. §4 counts deleting commands only from a *non-guest*, but its table lets a guest `forget` their own. This page lets a guest confirm that one command in the thread, for records about them, because it can only reduce what is stored.
+2. §4 gives `forget` to the "record owner". This page counts the subject as well as the author (MEM-D6).
 
 ## 13. Coverage of epic #5
 
 | Epic item | Where |
 |---|---|
-| Kinds; provenance, timestamps, confidence, visibility, expiry, revision, supersession | 3.2, 3.3, 3.5 (basis replaces numeric confidence) |
-| Structured, full-text, vector and hybrid compared; tenant-aware index; bounded context; under 100 ms | 3.6, 4, 6 |
-| Extraction, deduplication, contradiction, decay, summaries, promotion, budgets | 3.2, 3.6, 3.7, 6 |
-| Scope model, enforcement before retrieval and at delivery, explicit grants | 3.4 |
-| Consent, retention, inspect, edit, delete, export, revocation, propagation, audit | 3.4, 3.5, 3.8 |
-| Voice transcripts | 3.8; details in #6 |
-| RPG integration without replacing its store | 2, 3.5, MEM-11 |
-| Architecture, data model, lifecycle, authorization matrix, alternatives | 3, 4 |
-| Synthetic evaluation corpus | 7 (designed); MEM-3 (built later) |
-| Benchmark plan and results; mock and real kept apart | 6, 7. Retrieval measured; consolidation and a four-vCPU server estimated only |
-| Consent and control UX, with denial and revocation | 3.8 |
-| Consumer plan; restart, concurrency, replay, isolation and RPG tests | 7, 10 |
-| Threat model reviewed, owner approval | 8, 11; the review is still to do (MEM-1) |
+| Kinds; provenance, confidence, visibility, expiry, supersession | 3.1, 3.4. Five of the epic's kinds are postponed (3.1); session memory isn't stored |
+| Structured, full-text, vector and hybrid search; tenant-aware index; bounded context; 100 ms | 3.5, 4, 6 |
+| Extraction, deduplication, contradiction, forgetting, budgets | 3.5, 3.6. Summaries postponed |
+| Scope model, enforcement before retrieval and at delivery, grants | 3.2, 3.3 |
+| Consent, retention, inspect, edit, delete, export, revocation, propagation, audit | 3.3, 3.6, 3.7 |
+| Voice transcripts | 3.6; details in #6 |
+| RPG integration without replacing its store | 2, 3.4, MEM-12 |
+| Synthetic evaluation corpus | 7 (designed); MEM-3 builds it |
+| Benchmark plan and results; mock and real kept apart | 6, 7. Extraction and a four-vCPU server are estimates only |
+| Restart, concurrency, replay, isolation and RPG tests | 7, 10 |
+| Threat model reviewed, owner approval | 8, 11, MEM-1 |

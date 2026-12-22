@@ -61,6 +61,8 @@ Each gets its own repository, after approval.
 - **Security gate:** a threat model for each application. Unprompted posts go only to the channel the person chose.
 - **Tests:** private data never reaches another channel; reminders fire once across restarts; the GitHub credential can't write.
 
+> **Draft designs for Milestones 4 to 6** (memory, voice, personality, autonomy, multi-agent) are in [design/README.md](design/README.md). They aren't approved, and don't change this page until they are.
+
 ## Milestone 5: Shared advanced features
 
 Extracted from M4, not designed in advance. Each is a separate owner decision.
