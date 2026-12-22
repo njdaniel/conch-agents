@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/njdaniel/conch-agents/core"
@@ -35,14 +34,15 @@ func NewClient(e Endpoint, timeout time.Duration, maxResponse int) (*Client, err
 	return &Client{e, c}, nil
 }
 
-// PostJSON sends in to path, which starts with a slash and is added to the
-// endpoint's own, and decodes the answer into out. It makes one attempt. Its errors are *core.ProviderError.
+// PostJSON sends in to path, such as "/chat", which is added to the endpoint's
+// own, and decodes the answer into out. It makes one attempt. Its errors are *core.ProviderError.
 //
 // Decoding accepts missing fields, so the adapter must check for what it needs.
 func (c *Client) PostJSON(ctx context.Context, path string, header http.Header, in, out any) error {
 	body, err := json.Marshal(in)
-	// Without the slash, a path such as ".example.com" would change the host.
-	if err != nil || !strings.HasPrefix(path, "/") {
+	// A path such as ".example.com" would change the host, and one with ".."
+	// would leave the destination that was opted in to.
+	if err != nil || !validPath(path) {
 		return &core.ProviderError{Kind: core.ProviderRefused}
 	}
 	h := header.Clone()

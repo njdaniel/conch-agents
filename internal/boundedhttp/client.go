@@ -17,11 +17,9 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptrace"
-	"net/netip"
 	"net/url"
 	"strings"
 	"sync/atomic"
-	"syscall"
 	"time"
 )
 
@@ -79,6 +77,7 @@ type Client struct {
 	timeout   time.Duration
 	limit     int
 	dialer    *net.Dialer
+	tls       *tls.Config
 	transport *http.Transport
 }
 
@@ -86,33 +85,25 @@ func New(o Options) (*Client, error) {
 	if o.Timeout <= 0 || o.MaxResponse <= 0 || o.MaxResponse > maxResponse {
 		return nil, InvalidOptions
 	}
-	d := &net.Dialer{ControlContext: checkDial(o.LocalOnly)}
+	d := &net.Dialer{
+		ControlContext: checkDial(o.LocalOnly),
+		Resolver:       newResolver(new(net.Dialer).DialContext),
+	}
+	td := newTLSDialer(d)
 	// Reused connections and HTTP/2 are off because net/http silently sends a
 	// request again when either fails in certain ways.
 	protocols := new(http.Protocols)
 	protocols.SetHTTP1(true)
 	t := &http.Transport{
 		Proxy:                  nil, // not http.ProxyFromEnvironment
-		DialContext:            d.DialContext,
-		TLSClientConfig:        &tls.Config{MinVersion: tls.VersionTLS12},
+		DialContext:            forCall(d.DialContext),
+		DialTLSContext:         forCall(td.DialContext),
 		Protocols:              protocols,
 		DisableKeepAlives:      true,
 		DisableCompression:     true,
 		MaxResponseHeaderBytes: maxHeader,
 	}
-	return &Client{timeout: o.Timeout, limit: o.MaxResponse, dialer: d, transport: t}, nil
-}
-
-// checkDial judges the address of every connection just before it is made. A
-// check on the name alone could be undone by DNS or the hosts file.
-func checkDial(localOnly bool) func(context.Context, string, string, syscall.RawConn) error {
-	return func(_ context.Context, _, address string, _ syscall.RawConn) error {
-		ap, err := netip.ParseAddrPort(address)
-		if err != nil || IsForbidden(ap.Addr()) || (localOnly && !IsLocal(ap.Addr())) {
-			return Blocked
-		}
-		return nil
-	}
+	return &Client{timeout: o.Timeout, limit: o.MaxResponse, dialer: d, tls: td.Config, transport: t}, nil
 }
 
 // Response is an answer with any status except a redirect. Printing it shows
@@ -134,9 +125,17 @@ func (r Response) LogValue() slog.Value { return slog.StringValue(fmt.Sprint(r))
 //
 // If the status is 400 or above and the body is too large or broken, Do returns
 // the status with no body, because the status already says what went wrong.
+//
+// The header may not name anything net/http sets itself, such as Host or
+// Content-Length. An httptrace hook already in ctx sees every header sent,
+// Authorization included, so never pass a context that has one.
 func (c *Client) Do(ctx context.Context, method, rawURL string, header http.Header, body []byte) (Response, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil {
+		return Response{}, InvalidRequest
+	}
+	clean, ok := cleanHeader(header)
+	if !ok {
 		return Response{}, InvalidRequest
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
@@ -146,13 +145,12 @@ func (c *Client) Do(ctx context.Context, method, rawURL string, header http.Head
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
 		GotFirstResponseByte: func() { answered.Store(true) },
 	})
+	ctx = context.WithValue(ctx, callKey{}, ctx)
 	req, err := http.NewRequestWithContext(ctx, method, rawURL, bytes.NewReader(body))
 	if err != nil {
 		return Response{}, InvalidRequest
 	}
-	if header != nil {
-		req.Header = header.Clone()
-	}
+	req.Header = clean
 
 	// RoundTrip, unlike http.Client, never follows a redirect.
 	res, err := c.transport.RoundTrip(req)

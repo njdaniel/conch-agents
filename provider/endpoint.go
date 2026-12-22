@@ -110,18 +110,29 @@ func normalize(raw string) (string, *url.URL, error) {
 		return "", nil, InvalidEndpoint
 	}
 	path := strings.TrimSuffix(u.EscapedPath(), "/")
-	if path != "" {
-		for segment := range strings.SplitSeq(path[1:], "/") {
-			if segment == "" || segment == "." || segment == ".." || strings.Trim(segment, pathChars) != "" {
-				return "", nil, InvalidEndpoint
-			}
-		}
+	if path != "" && !validPath(path) {
+		return "", nil, InvalidEndpoint
 	}
 	clean, err := url.Parse(origin + path)
 	if err != nil {
 		return "", nil, InvalidEndpoint
 	}
 	return origin + path, clean, nil
+}
+
+// validPath accepts a slash before each of one or more plain segments. It
+// refuses "..", escapes and anything that would start a query or a fragment.
+func validPath(path string) bool {
+	rest, ok := strings.CutPrefix(path, "/")
+	if !ok {
+		return false
+	}
+	for segment := range strings.SplitSeq(rest, "/") {
+		if segment == "" || segment == "." || segment == ".." || strings.Trim(segment, pathChars) != "" {
+			return false
+		}
+	}
+	return true
 }
 
 const pathChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~"

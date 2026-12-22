@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"compress/gzip"
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/binary"
 	"errors"
@@ -250,12 +251,8 @@ func TestRedirectsAreNotFollowed(t *testing.T) {
 // net/http reads proxy variables once per process and never uses a proxy for
 // loopback, so this checks the setting itself.
 func TestTransportSettings(t *testing.T) {
-	tr := client(t, Options{}).transport
-	if tr.Proxy != nil {
+	if client(t, Options{}).transport.Proxy != nil {
 		t.Error("a proxy could be used")
-	}
-	if tr.TLSClientConfig.InsecureSkipVerify {
-		t.Error("TLS isn't verified")
 	}
 }
 
@@ -277,9 +274,29 @@ func TestTLSIsVerified(t *testing.T) {
 	roots := x509.NewCertPool()
 	roots.AddCert(s.Certificate())
 	c = client(t, Options{})
-	c.transport.TLSClientConfig.RootCAs = roots
+	c.tls.RootCAs = roots
 	if _, err := get(c, s.URL); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestOldTLSIsRefused(t *testing.T) {
+	for version, want := range map[uint16]error{tls.VersionTLS11: Unavailable, tls.VersionTLS12: nil} {
+		s := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+		s.Config.ErrorLog = slog.NewLogLogger(slog.DiscardHandler, 0)
+		s.TLS = &tls.Config{MinVersion: tls.VersionTLS10, MaxVersion: version}
+		s.StartTLS()
+		c := client(t, Options{})
+		c.tls.RootCAs = x509.NewCertPool()
+		c.tls.RootCAs.AddCert(s.Certificate())
+		if _, err := get(c, s.URL); err != want {
+			t.Errorf("%s: got %v, want %v", tls.VersionName(version), err, want)
+		}
+		s.Close()
+	}
+	// Go's own default could be lowered by an environment variable.
+	if v := client(t, Options{}).tls.MinVersion; v != tls.VersionTLS12 {
+		t.Errorf("minimum is %s", tls.VersionName(v))
 	}
 }
 
@@ -328,9 +345,6 @@ func TestInvalidRequests(t *testing.T) {
 			t.Errorf("%q: got %v", url, err)
 		}
 	}
-	// net/http's own error for this one names the header.
-	_, err := client(t, Options{}).Do(context.Background(), "GET", "http://127.0.0.1:1/", http.Header{"X": {sentinel + "\n"}}, nil)
-	wantErr(t, err, Unavailable)
 }
 
 func TestDialCheck(t *testing.T) {
@@ -424,9 +438,9 @@ func resolver(t *testing.T, ip netip.Addr) *net.Resolver {
 			_, _ = conn.WriteTo(out, from)
 		}
 	}()
-	return &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+	return newResolver(func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return new(net.Dialer).DialContext(ctx, "udp", conn.LocalAddr().String())
-	}}
+	})
 }
 
 func TestErrorsAndResponsesPrintNoText(t *testing.T) {

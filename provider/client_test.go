@@ -91,16 +91,24 @@ func TestLocalEndpointIsCheckedWhenDialling(t *testing.T) {
 			t.Fatal(err)
 		}
 		start := time.Now()
-		err = c.PostJSON(context.Background(), "/", nil, 1, new(answer))
+		err = c.PostJSON(context.Background(), "/chat", nil, 1, new(answer))
 		if !errors.Is(err, core.ProviderUnavailable) || time.Since(start) > 5*time.Second {
 			t.Errorf("hosting %v: got %v after %v", h, err, time.Since(start))
 		}
 	}
 }
 
-func TestPathCannotChangeTheHost(t *testing.T) {
-	c := newClient(t, "http://localhost", time.Second)
-	for _, path := range []string{"", ".example.com/", "@example.com/", ":81/"} {
+func TestPathCannotLeaveTheEndpoint(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		t.Errorf("sent a request for %s", r.RequestURI)
+	}))
+	defer s.Close()
+	c := newClient(t, s.URL+"/team-a/v1", time.Second)
+	for _, path := range []string{
+		"", ".example.com/", "@example.com/", ":81/", ".example.com", "chat",
+		"/", "//x", "/x/", "/.", "/models/../../../team-b/v1/chat", "/x/..",
+		"/%2e%2e/x", "/x?key=1", "/x?", "/x#f", "/a\\..\\b", "/x HTTP/1.1", "/x\r\nEvil: 1", "/\u00e9",
+	} {
 		if err := c.PostJSON(context.Background(), path, nil, 1, new(answer)); !errors.Is(err, core.ProviderRefused) {
 			t.Errorf("%q: got %v", path, err)
 		}
