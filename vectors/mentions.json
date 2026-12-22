@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "about": "Does text mention name? A changed expectation needs a new version.",
+  "cases": [
+    {"text": "@moss", "name": "moss", "want": true},
+    {"text": "could @Moss help?", "name": "moss", "want": true},
+    {"text": "[@moss]", "name": "moss", "want": true},
+    {"text": "moss, help", "name": "moss", "want": false},
+    {"text": "write to desk@moss.example", "name": "moss", "want": false},
+    {"text": "@mossy", "name": "moss", "want": false},
+    {"text": "@moss-2", "name": "moss", "want": false},
+    {"text": "@@moss", "name": "moss", "want": false},
+    {"text": "@mossy or @moss", "name": "moss", "want": true},
+    {"text": "@", "name": "", "want": false},
+    {"text": "@moss", "name": "", "want": false},
+    {"text": "@old moss, hi", "name": "old moss", "want": true},
+    {"text": "@old  moss", "name": "old moss", "want": false},
+    {"text": "@old", "name": "old moss", "want": false},
+    {"text": "@M\u00dcLLER", "name": "m\u00fcller", "want": true},
+    {"text": "@muller", "name": "m\u00fcller", "want": false},
+    {"text": "@mu\u0308ller", "name": "m\u00fcller", "want": false},
+    {"text": "@\u039d\u0399\u039a\u039f\u03a3", "name": "\u03bd\u03b9\u03ba\u03bf\u03c2", "want": true},
+    {"text": "@Iris", "name": "\u0131ris", "want": false},
+    {"text": "@GROSS", "name": "gro\u00df", "want": false},
+    {"text": "one\u3000@moss\ufeff", "name": "moss", "want": true},
+    {"text": "one\u0085@moss", "name": "moss", "want": false},
+    {"text": "one\u200b@moss", "name": "moss", "want": false},
+    {"text": "\uff20moss", "name": "moss", "want": false},
+    {"text": "@m.ss", "name": "m.ss", "want": true},
+    {"text": "@moss", "name": "m.ss", "want": false}
+  ]
+}
