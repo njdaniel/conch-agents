@@ -120,6 +120,7 @@ func TestCleanReply(t *testing.T) {
 		"alternating":             {"❤\ufe0f\u200d\ufe0f\u200c\ufe0eb", 100, "❤\ufe0f\u200db"},
 		"joiners after ASCII":     {"a\u200d1\ufe0f \u200cb\u3000\u200dc", 100, "a1 b\u3000c"},
 		"joiner at the start":     {"\u200da", 100, "a"},
+		"selector after a blank":  {"\u2800\ufe0f\u200db", 100, "\u2800b"},
 		"joined heart":            {"❤\ufe0f\u200d🔥", 100, "❤\ufe0f\u200d🔥"},
 		"visible Arabic signs":    {"\u0600\u06dd\u08e2", 100, "\u0600\u06dd\u08e2"},
 		"emoji and scripts":       {"👩\u200d💻 می\u200cخواهم ❤️", 100, "👩\u200d💻 می\u200cخواهم ❤️"},

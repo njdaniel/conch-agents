@@ -332,6 +332,10 @@ func TestNames(t *testing.T) {
 			t.Errorf("%q: got %q, want %q", in, got, want)
 		}
 	}
+	// Brackets that vanish must not leave the joiners beside them in a row.
+	if got := renderName("a" + strings.Repeat("‹\u200d‹\u200c", 24) + "b"); got != "ab" {
+		t.Errorf("a name can hide a run of joiners: %+q", got)
+	}
 }
 
 func ids(events []Event) []int64 {

@@ -34,9 +34,10 @@ func CleanReply(text string, maxBytes int) string {
 //
 // What stays: tabs, a few visible Arabic signs that count as format characters,
 // and the joiners and emoji selectors that some scripts and emoji need. Those
-// last stay only after a visible non-ASCII character: one selector, one joiner,
-// or both in that order. A long hidden message can't fit, but a few bits beside
-// each such character can. Blank characters, such as wide spaces, also stay.
+// last stay only after a non-ASCII character that isn't a space: one selector,
+// one joiner, or both in that order. This limits hidden data to about three bits
+// beside each such character, so a long text can still carry a hidden message.
+// So can blank characters, such as wide spaces, which also stay.
 func cleanText(s string) string {
 	s = strings.ReplaceAll(strings.ToValidUTF8(s, "\ufffd"), "\r\n", "\n")
 	prev := '\n' // the last character kept
@@ -46,7 +47,7 @@ func cleanText(s string) string {
 		case strings.ContainsRune("\r\v\f\u0085\u2028\u2029", r):
 			r = '\n'
 		case isJoiner(r) || isEmojiSelector(r):
-			if prev < utf8.RuneSelf || unicode.IsSpace(prev) || isJoiner(prev) ||
+			if prev < utf8.RuneSelf || unicode.IsSpace(prev) || prev == brailleBlank || isJoiner(prev) ||
 				isEmojiSelector(prev) && isEmojiSelector(r) {
 				return -1
 			}
@@ -59,6 +60,9 @@ func cleanText(s string) string {
 		return r
 	}, s)
 }
+
+// brailleBlank looks like a space, but Unicode doesn't count it as one.
+const brailleBlank = '\u2800'
 
 func isJoiner(r rune) bool        { return r == '\u200c' || r == '\u200d' }
 func isEmojiSelector(r rune) bool { return r == '\ufe0e' || r == '\ufe0f' }

@@ -263,12 +263,15 @@ func renderText(s string) string {
 // renderName keeps a name to one short line. It has no angle brackets, so it
 // can't start a tag that the text below it finishes.
 func renderName(s string) string {
-	s = strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+	// Brackets go first: removing them after cleaning could leave a run of the
+	// joiners that cleaning allowed beside each one.
+	s = strings.Map(func(r rune) rune {
 		if c := fold(r); c == '<' || c == '>' {
 			return -1
 		}
 		return r
-	}, cleanText(s))), " ")
+	}, s)
+	s = strings.Join(strings.Fields(cleanText(s)), " ")
 	if r := []rune(s); len(r) > maxName {
 		s = string(r[:maxName])
 	}
