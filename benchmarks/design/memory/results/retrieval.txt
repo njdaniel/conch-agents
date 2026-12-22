@@ -1,0 +1,41 @@
+go go1.27.5 GOMAXPROCS 2
+
+sqlite 3.54.1 sqlite-vec v0.1.9; n=10000 avg text 245 bytes
+n=10000 bulk insert+index 12094 rec/s
+n=10000 file 6.9 MB (text 2.5 MB)
+n=10000   fts5 whole corpus is one partition           p50=    2.15ms p95=    4.08ms max=    5.81ms
+n=10000   fts5 1/10 partition, filter in join          p50=    2.93ms p95=    4.73ms max=    6.70ms
+n=10000   fts5 1/10 partition, key inside MATCH+join   p50=    1.58ms p95=    2.30ms max=    6.66ms
+n=10000   single durable insert                        p50=    4.00ms p95=    6.77ms max=    8.16ms
+n=10000   single durable secure delete                 p50=    7.14ms p95=   12.15ms max=   17.39ms
+rss after fts: 28484 kB
+n=10000   go brute force dim=256 in RAM, 1 worker      p50=    0.92ms p95=    1.26ms max=    1.32ms
+n=10000   go brute force dim=256 in RAM, 2 worker      p50=    0.90ms p95=    1.11ms max=    1.37ms
+n=10000 dim=256 vector inserts took 2.2s
+n=10000   go scan dim=256 of blobs read from sqlite    p50=   20.05ms p95=   30.36ms max=   33.66ms
+n=10000   sqlite-vec vec0 dim=256 whole table          p50=    7.17ms p95=    7.91ms max=   10.38ms
+n=10000   sqlite-vec vec0 dim=256 1/10 partition       p50=    0.60ms p95=    0.71ms max=    0.74ms
+n=10000   go brute force dim=768 in RAM, 1 worker      p50=    2.75ms p95=    3.56ms max=    6.22ms
+n=10000   go brute force dim=768 in RAM, 2 worker      p50=    2.06ms p95=    2.84ms max=    3.65ms
+n=10000 dim=768 vector inserts took 6.8s
+n=10000   go scan dim=768 of blobs read from sqlite    p50=   42.65ms p95=   49.75ms max=   54.64ms
+n=10000   sqlite-vec vec0 dim=768 whole table          p50=   16.74ms p95=   21.90ms max=   22.94ms
+n=10000   sqlite-vec vec0 dim=768 1/10 partition       p50=    1.49ms p95=    1.90ms max=    1.90ms
+rss end: 24916 kB
+
+sqlite 3.54.1 sqlite-vec v0.1.9; n=100000 avg text 245 bytes
+n=100000 bulk insert+index 8020 rec/s
+n=100000 file 64.3 MB (text 24.5 MB)
+n=100000  fts5 whole corpus is one partition           p50=   14.45ms p95=   26.39ms max=   40.25ms
+n=100000  fts5 1/10 partition, filter in join          p50=   16.26ms p95=   26.62ms max=   43.10ms
+n=100000  fts5 1/10 partition, key inside MATCH+join   p50=    5.87ms p95=    9.61ms max=   13.96ms
+n=100000  single durable insert                        p50=    3.63ms p95=    5.53ms max=    8.12ms
+n=100000  single durable secure delete                 p50=    7.04ms p95=    9.21ms max=   11.30ms
+rss after fts: 128060 kB
+n=100000  go brute force dim=256 in RAM, 1 worker      p50=    5.95ms p95=    8.07ms max=    9.97ms
+n=100000  go brute force dim=256 in RAM, 2 worker      p50=    3.15ms p95=    4.77ms max=    6.70ms
+n=100000 dim=256 vector inserts took 18.7s
+n=100000  go scan dim=256 of blobs read from sqlite    p50=  228.00ms p95=  287.02ms max=  305.89ms
+n=100000  sqlite-vec vec0 dim=256 whole table          p50=   75.31ms p95=  111.08ms max=  134.80ms
+n=100000  sqlite-vec vec0 dim=256 1/10 partition       p50=    8.22ms p95=    8.83ms max=   10.70ms
+rss end: 33700 kB
