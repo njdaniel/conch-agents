@@ -17,11 +17,12 @@ type ConfigError uint8
 const (
 	InvalidEndpoint   ConfigError = iota + 1
 	InvalidHosting                // neither local nor hosted was declared
-	NotLocal                      // declared local, but the address isn't
+	NotLocal                      // declared local, but the address or the model isn't
 	ForbiddenAddress              // link-local, cloud metadata or unspecified
 	HTTPSRequired                 // hosted, but not https
 	HostedNotAllowed              // hosted, without an opt-in for this destination
 	InvalidHTTPLimits             // a zero, negative or excessive limit
+	InvalidModel                  // the model's name or one of its settings is malformed
 )
 
 var configErrors = [...]string{
@@ -32,6 +33,7 @@ var configErrors = [...]string{
 	HTTPSRequired:     "https_required",
 	HostedNotAllowed:  "hosted_not_allowed",
 	InvalidHTTPLimits: "invalid_http_limits",
+	InvalidModel:      "invalid_model",
 }
 
 func (e ConfigError) Error() string {
