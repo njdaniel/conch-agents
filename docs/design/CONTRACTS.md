@@ -1,6 +1,6 @@
 # Shared contracts for the future epics
 
-**Status: draft, not approved, nothing built.** These rules keep the designs for [memory](memory.md), [voice](voice.md), [identity](identity.md), [autonomy](autonomy.md) and [multi-agent](multi-agent.md) compatible. Where a design disagrees with this page, this page wins. Milestones 1 and 2 don't depend on it; §9 lists small requests to them.
+**Status: accepted as the direction on 2026-12-22, nothing built.** Each step still needs the owner's go-ahead. These rules keep the designs for [memory](memory.md), [voice](voice.md), [identity](identity.md), [autonomy](autonomy.md) and [multi-agent](multi-agent.md) compatible. Where a design disagrees with this page, this page wins. Milestones 1 and 2 don't depend on it; §9 lists small requests to them.
 
 ## 1. Already settled
 
@@ -173,7 +173,7 @@ Calls that no person reads, such as extraction, summaries and tool arguments, ge
 
 ## 9. Small requests to Milestones 1 and 2
 
-None of these adds a feature. Each is cheap now and awkward later. They need the owner's agreement before anyone changes those issues.
+None of these adds a feature. Each is cheap now and awkward later. The owner agreed to all four on 2026-12-22.
 
 | Issue | Request | For |
 |---|---|---|

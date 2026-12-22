@@ -280,9 +280,10 @@ type Event struct {
 	Scope        Scope
 	Author       Principal // from Conch's ids and member list, never from message text
 	CreatedAt    time.Time
-	Text         string `json:"-"` // untrusted
-	ThreadRootID int64  // zero outside a thread
-	Removed      bool   // Conch has replaced the text with a notice
+	Text         string    `json:"-"` // untrusted
+	ThreadRootID int64     // zero outside a thread
+	EditedAt     time.Time // zero if never edited
+	Removed      bool      // Conch has replaced the text with a notice
 }
 
 // RootID is the id of the thread's first message, or the event's own id if it
@@ -328,7 +329,7 @@ type Transport interface {
 	// Reply answers an event in its own thread and audience, and returns the
 	// new message's id. There is no way to post without a trigger. After any
 	// error the reply may still have been posted, so NEVER retry it.
-	Reply(ctx context.Context, to Event, text string) (int64, error)
+	Reply(ctx context.Context, to Event, r Reply) (int64, error)
 }
 
 // Hosting says where a model runs. The zero value is unknown, which must be
@@ -465,11 +466,16 @@ type Reply struct {
 	Text string `json:"-"`
 }
 
+// Result is what an agent decided. The zero value means no answer.
+type Result struct {
+	Reply *Reply
+}
+
 // Agent is the application's own logic.
 type Agent interface {
-	// Handle answers an event. A nil Reply means no answer. An error's text may
-	// hold anything, so the library must never log or post it.
-	Handle(ctx context.Context, in Invocation) (*Reply, error)
+	// Handle answers an event. An error's text may hold anything, so the
+	// library must never log or post it.
+	Handle(ctx context.Context, in Invocation) (Result, error)
 }
 
 // The methods below keep text out of fmt and slog output, for every verb.
@@ -510,6 +516,15 @@ func (r ChatResponse) LogValue() slog.Value { return logValue(r) }
 
 func (r Reply) Format(f fmt.State, _ rune) { printTo(f, "reply (%d bytes)", len(r.Text)) }
 func (r Reply) LogValue() slog.Value       { return logValue(r) }
+
+func (r Result) Format(f fmt.State, _ rune) {
+	if r.Reply == nil {
+		printTo(f, "no reply")
+		return
+	}
+	r.Reply.Format(f, 'v')
+}
+func (r Result) LogValue() slog.Value { return logValue(r) }
 
 func printTo(w io.Writer, format string, args ...any) { _, _ = fmt.Fprintf(w, format, args...) }
 

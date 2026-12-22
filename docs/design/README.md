@@ -1,6 +1,6 @@
 # Future epics: one plan
 
-**Status: draft for the owner's review, 2026-12-22. Nothing here is approved or built.** It combines the designs for #5 to #9. Milestones 1 and 2 continue as approved.
+**Status: the owner accepted these designs as the direction on 2026-12-22. No feature here is built, and each step below still needs the owner's go-ahead.** Steps 1 to 3 have it. Milestones 1 and 2 continue as approved.
 
 | Epic | Design | In one sentence |
 |---|---|---|
@@ -89,7 +89,7 @@ The most important changes:
 
 ## Decisions for the owner
 
-**Needed now.** These six let steps 1 to 3 start, and none of them starts application code.
+**Decided on 2026-12-22.** The owner accepted the recommendation on all six. The two proposals for Conch are drafted first, and the owner reads them before anything is posted.
 
 | # | Question | Recommended | Main alternative |
 |---|---|---|---|

@@ -202,7 +202,7 @@ type Transport interface {
 	Event(ctx context.Context, s Scope, id int64) (*Event, error) // a thread root
 	Recent(ctx context.Context, s Scope, limit int) ([]Event, error)
 	Members(ctx context.Context, s Scope) ([]Principal, error)
-	Reply(ctx context.Context, to Event, text string) (int64, error)
+	Reply(ctx context.Context, to Event, r Reply) (int64, error)
 }
 
 type Provider interface {
@@ -220,7 +220,7 @@ type State interface {
 }
 
 type Agent interface {
-	Handle(ctx context.Context, in Invocation) (*Reply, error) // nil means no reply
+	Handle(ctx context.Context, in Invocation) (Result, error) // a zero Result means no reply
 }
 ```
 

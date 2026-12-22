@@ -1,6 +1,6 @@
 # Voice for agents (#6)
 
-**Status: draft, reviewed on 2026-12-22, not approved, nothing built.** [CONTRACTS.md](CONTRACTS.md) holds the shared rules and wins over this page. Milestones 1 and 2 get only the small requests in its §9; voice adds none. Conch sources are read at [`90e9dde`](https://github.com/njdaniel/conch/tree/90e9dde220b517eb9ecb58e323320be0ae1c2399); the voice files are unchanged at `e7881fb` (2026-12-22). External pages were read on 2026-12-22.
+**Status: accepted as the direction on 2026-12-22, nothing built.** Each step still needs the owner's go-ahead. [CONTRACTS.md](CONTRACTS.md) holds the shared rules and wins over this page. Milestones 1 and 2 get only the small requests in its §9; voice adds none. Conch sources are read at [`90e9dde`](https://github.com/njdaniel/conch/tree/90e9dde220b517eb9ecb58e323320be0ae1c2399); the voice files are unchanged at `e7881fb` (2026-12-22). External pages were read on 2026-12-22.
 
 Labels: **[M]** measured by us, **[P]** published, **[E]** estimated.
 
