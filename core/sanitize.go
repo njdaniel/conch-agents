@@ -221,7 +221,7 @@ func fold(r rune) byte {
 }
 
 // lookalikes covers only the characters that our tags use. It was made from
-// Unicode's confusables.txt (2026-08-06) and compatibility decompositions, plus
+// Unicode's confusables.txt (2026-08-06; see THIRD_PARTY_NOTICES.md) and compatibility decompositions, plus
 // digits and signs that people use as letters, and more kinds of bracket.
 var lookalikes = func() map[rune]byte {
 	m := map[rune]byte{}
