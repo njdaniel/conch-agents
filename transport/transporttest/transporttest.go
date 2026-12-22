@@ -27,6 +27,8 @@ type Conch interface {
 	// AddGuest adds a person who may see only what is posted to one channel
 	// from now on.
 	AddGuest(channelID int64, name string) int64
+	// ConvertGuest makes a guest an ordinary person, who keeps their bound.
+	ConvertGuest(guestID int64)
 	AddChannel(name string) int64
 	RenameChannel(channelID int64, name string)
 	Join(channelID, principalID int64)
@@ -50,6 +52,16 @@ type Conch interface {
 	Remove(messageID int64)
 }
 
+// ReplyLoser is a Conch that can also lose its answers, for example through a
+// proxy. Without it, Run skips the test that a reply is never retried.
+type ReplyLoser interface {
+	Conch
+	// LoseReplies stores each reply from now on, but keeps the answer from the
+	// client: it never comes (TransportTimeout), the connection breaks
+	// (TransportUnavailable), or it is garbled (TransportBadResponse).
+	LoseReplies(kind core.TransportErrorKind)
+}
+
 // Run runs the suite. start returns a new server for each test, and stops it
 // with t.Cleanup if it needs stopping. Two servers must never have the same
 // instance and community.
@@ -65,6 +77,7 @@ func Run(t *testing.T, start func(*testing.T) Conch) {
 		{"recent", recent},
 		{"edited and removed", editedAndRemoved},
 		{"members and guests", membersAndGuests},
+		{"converted guest", convertedGuest},
 		{"author who left", authorWhoLeft},
 		{"not a member", notAMember},
 		{"not granted", notGranted},
@@ -76,6 +89,7 @@ func Run(t *testing.T, start func(*testing.T) Conch) {
 		{"whisper grants", whisperGrants},
 		{"nets", nets},
 		{"reply never widens", replyNeverWidens},
+		{"whisper reader left", whisperReaderLeft},
 		{"reply refused", replyRefused},
 		{"renamed", renamed},
 		{"recreated", recreated},
@@ -83,6 +97,9 @@ func Run(t *testing.T, start func(*testing.T) Conch) {
 		{"concurrent", concurrent},
 	} {
 		t.Run(test.name, func(t *testing.T) { test.run(t, newWorld(t, start(t))) })
+	}
+	for _, kind := range []core.TransportErrorKind{core.TransportTimeout, core.TransportUnavailable, core.TransportBadResponse} {
+		t.Run("lost reply "+kind.String(), func(t *testing.T) { lostReply(t, newWorld(t, start(t)), kind) })
 	}
 	t.Run("another server's scope", func(t *testing.T) {
 		a, b := newWorld(t, start(t)), newWorld(t, start(t))
@@ -429,8 +446,36 @@ func membersAndGuests(t *testing.T, w *world) {
 	}
 }
 
+// The bound outlasts the visit, so it applies to people who aren't guests.
+func convertedGuest(t *testing.T, w *world) {
+	root := w.post("before the guest")
+	guest := w.conch.AddGuest(w.channel, "visitor")
+	w.conch.ConvertGuest(guest)
+	greeting := w.get(w.conch.Post(w.channel, guest, core.ChannelAudience, "hello"))
+
+	members, err := w.agent.Members(ctx(t), w.scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(members, func(p core.Principal) bool { return p.ID == guest })
+	if i < 0 {
+		t.Fatal("the converted guest isn't listed")
+	}
+	for from, p := range map[string]core.Principal{"Members": members[i], "Event": greeting.Author} {
+		if p.ID != guest || p.Kind != core.KindHuman || p.Guest || p.HistoryAfter == nil || *p.HistoryAfter != root {
+			t.Errorf("%s: %v, want a person who isn't a guest, bounded at %d", from, p, root)
+		}
+		if p.CanSee(w.get(root)) || !p.CanSee(greeting) {
+			t.Errorf("%s: the bound is not applied", from)
+		}
+	}
+}
+
 func authorWhoLeft(t *testing.T, w *world) {
 	id := w.post("goodbye")
+	if a := w.get(id).Author; a.ID != w.alice || a.Kind != core.KindHuman {
+		t.Errorf("author = %v, want a person while they are here", a)
+	}
 	w.conch.Leave(w.channel, w.alice)
 	if a := w.get(id).Author; a.ID != w.alice || a.Kind != 0 {
 		t.Errorf("author = %v, want only an id, because the member list doesn't describe them", a)
@@ -608,6 +653,11 @@ func nets(t *testing.T, w *world) {
 // replyNeverWidens covers a trap. Conch gives a reply the audience of the
 // thread's first message, limited to who is in the channel now. That can be
 // wider than the trigger's, so a client must compare them before it posts.
+//
+// That comparison can't help on a net, whose audience is only its id. Someone
+// who saw the thread's first message, left the net and came back gets the
+// reply without having seen the trigger. Conch doesn't say who can read a net
+// message, so a client can't prevent it.
 func replyNeverWidens(t *testing.T, w *world) {
 	root, _ := w.whisper(w.alice, "to all three", w.witnessID, w.agentID)
 	w.conch.Leave(w.channel, w.witnessID)
@@ -633,6 +683,42 @@ func replyNeverWidens(t *testing.T, w *world) {
 	_, err = w.agent.Reply(ctx(t), open, core.Reply{Text: "for alice only"})
 	wantKind(t, "Reply to a mislabelled event", err, core.TransportRejected)
 	w.wantNewest("open")
+}
+
+// Conch would post this one to those who are left. That is no leak, but it is
+// not the trigger's audience either, so the contract of Reply refuses it.
+func whisperReaderLeft(t *testing.T, w *world) {
+	root, _ := w.whisper(w.alice, "to all three", w.witnessID, w.agentID)
+	trigger := w.get(root)
+	w.conch.Leave(w.channel, w.witnessID)
+	_, err := w.agent.Reply(ctx(t), trigger, core.Reply{Text: "no"})
+	wantKind(t, "Reply to a whisper whose reader left", err, core.TransportRejected)
+	if e := w.newest(w.agent); e.ID != root {
+		t.Errorf("message %d was posted", e.ID)
+	}
+}
+
+// lostReply checks that a client never posts twice. After an error it can't
+// know whether the reply was posted, so it must leave it at that.
+func lostReply(t *testing.T, w *world, kind core.TransportErrorKind) {
+	c, ok := w.conch.(ReplyLoser)
+	if !ok {
+		t.Skip("this server can't lose replies")
+	}
+	trigger := w.get(w.post("hello"))
+	c.LoseReplies(kind)
+	id, err := w.agent.Reply(ctx(t), trigger, core.Reply{Text: "answer"})
+	wantKind(t, "Reply", err, kind)
+	if id != 0 {
+		t.Errorf("a failed Reply returned id %d", id)
+	}
+	p, err := w.other.Events(ctx(t), w.scope, trigger.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Events) != 1 || p.Events[0].Text != "answer" {
+		t.Errorf("%d messages after the trigger, want exactly the one answer", len(p.Events))
+	}
 }
 
 func replyRefused(t *testing.T, w *world) {

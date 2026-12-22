@@ -7,6 +7,18 @@
 // They panic if Conch would refuse, because that is a mistake in the test.
 //
 // Time comes from the time package, so testing/synctest controls it.
+//
+// A test that passes here can still fail against Conch, because this server
+// is kinder or simpler in these ways:
+//   - Reply checks the channel and the audience in the same step as it posts.
+//     A real client must look first, so something can change in between. It
+//     also needs a read grant for that, and spends its read limit.
+//   - It can't express an audience of an unknown kind. A real client needs its
+//     own test that it never takes one for the whole channel.
+//   - It has no archived or announcement-only channels, disabled principals,
+//     bans, payloads, files or restored history, and no webhooks, which can
+//     post as a person.
+//   - The size limit counts only the text, not the whole request.
 package memory
 
 import (
@@ -44,6 +56,7 @@ type Server struct {
 	nets       []*net
 	messages   []*message
 	faults     map[Fault]bool
+	lostReply  core.TransportErrorKind // see LoseReplies
 }
 
 type principal struct {
@@ -264,7 +277,8 @@ func (s *Server) Grant(agentID, channelID int64, permissions ...string) {
 }
 
 // LimitRate lets an agent use messages.read or messages.post at most so often
-// in any window of whole seconds, across all channels.
+// in any window of whole seconds, across all channels. Setting it again keeps
+// the uses already counted.
 func (s *Server) LimitRate(agentID int64, capability string, most int, window time.Duration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -272,7 +286,12 @@ func (s *Server) LimitRate(agentID int64, capability string, most int, window ti
 	must(p.kind == core.KindAgent, "only agents have rate limits")
 	must(capability == readCapability || capability == postCapability, "unknown capability")
 	must(most > 0 && window >= time.Second && window%time.Second == 0, "a limit is positive, over whole seconds")
-	p.limits[capability] = &limit{most: most, window: window}
+	l := p.limits[capability]
+	if l == nil {
+		l = &limit{}
+		p.limits[capability] = l
+	}
+	l.most, l.window = most, window
 }
 
 // Post posts a new message as anyone, under the same rules as they would have.
@@ -384,7 +403,7 @@ func (s *Server) allow(p *principal, ch *channel, capability string, permissions
 	t := time.Now()
 	l.uses = slices.DeleteFunc(l.uses, func(u time.Time) bool { return t.Sub(u) >= l.window })
 	if len(l.uses) >= l.most {
-		wait := l.window - t.Sub(l.uses[0])
+		wait := l.window - t.Sub(l.uses[len(l.uses)-l.most])  // more than most if it was lowered
 		wait = (wait + time.Second - 1).Truncate(time.Second) // Retry-After is in whole seconds
 		return &core.TransportError{Kind: core.TransportRateLimited, RetryAfter: wait}
 	}
@@ -748,8 +767,8 @@ func (t *transport) Reply(ctx context.Context, to core.Event, r core.Reply) (int
 	if err != nil {
 		return 0, err
 	}
-	if t.s.faults[LostReplies] {
-		return 0, refuse(core.TransportTimeout)
+	if t.s.lostReply != 0 {
+		return 0, refuse(t.s.lostReply)
 	}
 	return id, nil
 }

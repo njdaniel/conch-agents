@@ -136,7 +136,9 @@ func TestHistoryBound(t *testing.T) {
 
 	w.SetHistory(w.channel, early, nil)
 	check("a guest without a bound", early)
-	w.SetHistory(w.channel, w.alice, &root)
+	after := root
+	w.SetHistory(w.channel, w.alice, &after)
+	after = 0 // the server has its own copy
 	check("a member with a bound", w.alice, fresh)
 
 	// Hidden means unanswerable too.
@@ -184,6 +186,37 @@ func TestRateLimitWindow(t *testing.T) {
 	})
 }
 
+// Changing a limit doesn't forget what was used under the old one.
+func TestLoweredRateLimit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newTable(t, core.DefaultCommunity)
+		trigger := core.Event{ID: w.post("hello"), Scope: w.scope}
+		reply := func() error {
+			_, err := w.tr.Reply(t.Context(), trigger, core.Reply{Text: "answer"})
+			return err
+		}
+		w.LimitRate(w.agent, "messages.post", 3, time.Minute)
+		for range 3 { // at 0, 10 and 20 seconds
+			if err := reply(); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(10 * time.Second)
+		}
+		w.LimitRate(w.agent, "messages.post", 1, time.Minute)
+		err := reply()
+		wantKind(t, err, core.TransportRateLimited)
+		// All three uses must expire, and the last does so at 80 seconds.
+		var te *core.TransportError
+		if errors.As(err, &te) && te.RetryAfter != 50*time.Second {
+			t.Errorf("retry after %v, want 50s", te.RetryAfter)
+		}
+		time.Sleep(50 * time.Second)
+		if err := reply(); err != nil {
+			t.Errorf("after the delay: %v", err)
+		}
+	})
+}
+
 // A call that Conch refuses for want of a grant doesn't use up the limit.
 func TestForbiddenCallCostsNothing(t *testing.T) {
 	w := newTable(t, core.DefaultCommunity)
@@ -224,6 +257,35 @@ func TestLeavingANet(t *testing.T) {
 	}
 }
 
+// This records a limit of Conch, not a wish: see replyNeverWidens in
+// transporttest.
+func TestNetReplyReachesSomeoneWhoMissedTheTrigger(t *testing.T) {
+	w := newTable(t, core.DefaultCommunity)
+	bob := w.AddPrincipal("bob", core.KindHuman)
+	w.Join(w.channel, bob)
+	net := w.AddNet(w.channel)
+	audience, _ := core.NetAudience(net)
+	for _, id := range []int64{w.agent, w.alice, bob} {
+		w.JoinNet(net, id, false)
+	}
+	root := w.Post(w.channel, w.alice, audience, "root")
+	w.LeaveNet(net, bob)
+	trigger := w.PostReply(w.channel, w.alice, root, "while bob is away")
+	w.JoinNet(net, bob, false)
+
+	e, err := w.tr.Event(t.Context(), w.scope, trigger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer, err := w.tr.Reply(t.Context(), *e, core.Reply{Text: "answer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := w.seen(t, bob); !slices.Equal(got, []int64{root, answer}) {
+		t.Errorf("bob sees %v, want %v: the answer but not what it answers", got, []int64{root, answer})
+	}
+}
+
 // Until it is resolved again, a channel can't be reached by its old name.
 func TestRenamedChannelNeedsResolving(t *testing.T) {
 	w := newTable(t, core.DefaultCommunity)
@@ -254,6 +316,21 @@ func TestTwoCommunitiesReuseIDs(t *testing.T) {
 	wantKind(t, err, core.TransportNotFound)
 	if got := len(a.seen(t, a.agent)) + len(b.seen(t, b.agent)); got != 2 {
 		t.Errorf("%d messages, want 2", got)
+	}
+}
+
+// The community alone doesn't identify a server.
+func TestAnotherInstance(t *testing.T) {
+	w := newTable(t, core.DefaultCommunity)
+	id := w.post("hello")
+	there := w.scope
+	there.Instance = "https://other.example"
+	_, err := w.tr.Events(t.Context(), there, 0)
+	wantKind(t, err, core.TransportNotFound)
+	_, err = w.tr.Reply(t.Context(), core.Event{ID: id, Scope: there}, core.Reply{Text: "no"})
+	wantKind(t, err, core.TransportNotFound)
+	if got := w.seen(t, w.agent); len(got) != 1 {
+		t.Errorf("%d messages, want 1", len(got))
 	}
 }
 
@@ -334,18 +411,14 @@ func TestStuckPages(t *testing.T) {
 func TestLostReplies(t *testing.T) {
 	w := newTable(t, core.DefaultCommunity)
 	trigger := core.Event{ID: w.post("hello"), Scope: w.scope}
-	w.SetFaults(memory.LostReplies)
-	id, err := w.tr.Reply(t.Context(), trigger, core.Reply{Text: "answer"})
-	wantKind(t, err, core.TransportTimeout)
-	if id != 0 {
-		t.Errorf("a timeout returned id %d", id)
-	}
-	es, err := w.tr.Recent(t.Context(), w.scope, 100)
-	if err != nil || len(es) != 2 || es[1].Text != "answer" || es[1].ThreadRootID != trigger.ID {
-		t.Errorf("%d messages, %v: the reply should have been posted", len(es), err)
-	}
-	_, err = w.tr.Reply(t.Context(), trigger, core.Reply{})
+	w.LoseReplies(core.TransportTimeout) // the suite checks what each kind does
+	_, err := w.tr.Reply(t.Context(), trigger, core.Reply{})
 	wantKind(t, err, core.TransportRejected) // a refusal still arrives
+	w.LoseReplies(0)
+	if _, err := w.tr.Reply(t.Context(), trigger, core.Reply{Text: "answer"}); err != nil {
+		t.Errorf("after recovering: %v", err)
+	}
+	wantPanic(t, "losing replies as forbidden", func() { w.LoseReplies(core.TransportForbidden) })
 }
 
 // What a caller gets back is its own copy.
@@ -377,7 +450,8 @@ func TestArrangingWhileRunning(t *testing.T) {
 		func(int) { w.Remove(w.PostReply(w.channel, w.alice, trigger.ID, "oops")) },
 		func(i int) { w.Join(w.AddChannel(fmt.Sprintf("channel-%d", i)), w.agent) },
 		func(int) { w.Leave(w.channel, guest); w.Join(w.channel, guest) },
-		func(i int) { w.SetFaults(memory.Fault(i%4 + 1)) },
+		func(i int) { w.SetFaults(memory.Fault(i%3 + 1)) },
+		func(i int) { w.LoseReplies([]core.TransportErrorKind{0, core.TransportTimeout}[i%2]) },
 		func(i int) { w.LimitRate(w.agent, "messages.read", i+1, time.Second) },
 		func(int) { w.Revoke(guest); w.Connect(guest) },
 		func(int) { _, _ = w.tr.Events(t.Context(), w.scope, 0) },
