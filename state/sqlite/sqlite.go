@@ -185,9 +185,10 @@ func newStore(db *sql.DB, cfg Config) *Store {
 // query is safe. Don't change the pool's limits or lifetimes: if the connection
 // is ever closed, the lock is gone, and every later call on the Store and this
 // database fails until the file is opened again. Don't change the journal_mode,
-// synchronous or locking_mode pragmas: that can drop the lock or lose a claim,
-// and the Store doesn't notice. Use BeginTx for transactions: one started by a
-// plain BEGIN statement is rolled back.
+// synchronous or locking_mode pragmas: the first two can stop all claims, and
+// the last can drop the lock without the Store noticing. Use BeginTx for
+// transactions: a plain BEGIN left open is rolled back before the connection's
+// next use.
 func (s *Store) DB() *sql.DB { return s.db }
 
 // Close releases a file opened with Open. After New it does nothing, because
