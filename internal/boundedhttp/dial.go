@@ -2,7 +2,6 @@ package boundedhttp
 
 import (
 	"context"
-	"crypto/tls"
 	"net"
 	"net/netip"
 	"sync"
@@ -58,8 +57,12 @@ func newResolver(dial dialFunc) *net.Resolver {
 	}}
 }
 
-func newTLSDialer(d *net.Dialer) *tls.Dialer {
-	return &tls.Dialer{NetDialer: d, Config: &tls.Config{MinVersion: tls.VersionTLS12}}
+// ownLookup returns a copy of d for one call. A resolver merges lookups of the
+// same name, and a merged lookup doesn't end when its calls do.
+func ownLookup(d *net.Dialer) *net.Dialer {
+	own := *d
+	own.Resolver = &net.Resolver{PreferGo: d.Resolver.PreferGo, Dial: d.Resolver.Dial}
+	return &own
 }
 
 // quietConn holds back everything the server sends until we have sent

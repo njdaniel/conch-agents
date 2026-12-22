@@ -13,6 +13,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -104,6 +105,16 @@ func TestHungLookupEndsWithTheCall(t *testing.T) {
 		_, err := get(c, "http://name.test")
 		wantErr(t, err, Timeout)
 	}
+	// Calls that overlap must not share a lookup, which would outlive them all.
+	var calls sync.WaitGroup
+	for i := range 20 {
+		calls.Go(func() {
+			time.Sleep(time.Duration(i) * 5 * time.Millisecond)
+			_, err := get(c, []string{"http://name.test", "https://name.test"}[i%2])
+			wantErr(t, err, Timeout)
+		})
+	}
+	calls.Wait()
 	within(t, "no lookup left", func() bool { return goroutinesIn("net.(*Resolver)") == 0 })
 }
 

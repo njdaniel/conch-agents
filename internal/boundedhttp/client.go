@@ -89,21 +89,25 @@ func New(o Options) (*Client, error) {
 		ControlContext: checkDial(o.LocalOnly),
 		Resolver:       newResolver(new(net.Dialer).DialContext),
 	}
-	td := newTLSDialer(d)
+	config := &tls.Config{MinVersion: tls.VersionTLS12}
 	// Reused connections and HTTP/2 are off because net/http silently sends a
 	// request again when either fails in certain ways.
 	protocols := new(http.Protocols)
 	protocols.SetHTTP1(true)
 	t := &http.Transport{
-		Proxy:                  nil, // not http.ProxyFromEnvironment
-		DialContext:            forCall(d.DialContext),
-		DialTLSContext:         forCall(td.DialContext),
+		Proxy: nil, // not http.ProxyFromEnvironment
+		DialContext: forCall(func(ctx context.Context, network, address string) (net.Conn, error) {
+			return ownLookup(d).DialContext(ctx, network, address)
+		}),
+		DialTLSContext: forCall(func(ctx context.Context, network, address string) (net.Conn, error) {
+			return (&tls.Dialer{NetDialer: ownLookup(d), Config: config}).DialContext(ctx, network, address)
+		}),
 		Protocols:              protocols,
 		DisableKeepAlives:      true,
 		DisableCompression:     true,
 		MaxResponseHeaderBytes: maxHeader,
 	}
-	return &Client{timeout: o.Timeout, limit: o.MaxResponse, dialer: d, tls: td.Config, transport: t}, nil
+	return &Client{timeout: o.Timeout, limit: o.MaxResponse, dialer: d, tls: config, transport: t}, nil
 }
 
 // Response is an answer with any status except a redirect. Printing it shows
