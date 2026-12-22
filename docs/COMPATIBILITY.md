@@ -1,6 +1,6 @@
 # Compatibility and releases
 
-**Status: proposed.** There is no release yet.
+**Status: policy accepted on 2026-12-22.** There is no release yet.
 
 ## Versions examined
 

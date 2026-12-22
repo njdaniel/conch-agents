@@ -1,8 +1,8 @@
 # Rules for working in conch-agents
 
-Conch Agents is a proposed library for building AI agents that take part in Conch. Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/SECURITY.md](docs/SECURITY.md) before changing anything.
+Conch Agents is a planned library for building AI agents that take part in Conch. Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/SECURITY.md](docs/SECURITY.md) before changing anything.
 
-**Current phase: Milestone 0.** Only documentation and the disposable benchmark prototypes described in [#2](https://github.com/njdaniel/conch-agents/issues/2) are allowed. The library will be written in **Go** (OD-1, accepted). Don't add library code, package metadata, CI or a license until the owner decisions in [docs/DECISIONS.md](docs/DECISIONS.md) are accepted.
+**Current phase: between Milestones 0 and 1.** The owner decisions in [docs/DECISIONS.md](docs/DECISIONS.md) are accepted, and the library will be written in **Go**. Don't add library code, package metadata, CI or a license until the owner starts Milestone 1. A filed issue isn't permission to start it.
 
 ## Golden rules
 
@@ -19,7 +19,7 @@ Conch Agents is a proposed library for building AI agents that take part in Conc
 
 ## Needs the owner's sign-off
 
-- Anything marked OD in docs/DECISIONS.md
+- Starting a milestone, or changing anything marked OD in docs/DECISIONS.md
 - A new runtime dependency, or a license change
 - A new outbound destination, or any new kind of stored data
 - Tools, approvals, scheduling, proactive posts, shared memory, multi-agent or voice

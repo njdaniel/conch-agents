@@ -1,6 +1,6 @@
 # Security and threat model
 
-**Status: proposed.** Framework controls below are requirements for code that doesn't exist yet. Conch's controls exist today unless marked *planned*.
+**Status: accepted on 2026-12-22, not built.** Framework controls below are requirements for code that doesn't exist yet. Conch's controls exist today unless marked *planned*.
 
 Conch's own model for profiled bots is in its [chatbot threat model](https://github.com/njdaniel/conch/blob/90e9dde220b517eb9ecb58e323320be0ae1c2399/docs/design/server-chatbots-threat-model.md). This page covers ordinary agents, which is what Conch Agents uses first.
 
@@ -156,4 +156,4 @@ An ordinary agent bypasses the consent controls Conch plans for profiled bots, s
 
 ## 8. Reporting
 
-Report vulnerabilities privately to the repository owner, not in a public issue. Enabling GitHub private vulnerability reporting is part of OD-11.
+Report vulnerabilities through [GitHub private vulnerability reporting](https://github.com/njdaniel/conch-agents/security/advisories/new), not in a public issue.

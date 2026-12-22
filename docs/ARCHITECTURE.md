@@ -1,6 +1,6 @@
 # Architecture
 
-**Status: proposed.** Nothing here is built. It takes effect when the owner accepts the decisions in [DECISIONS.md](DECISIONS.md).
+**Status: accepted on 2026-12-22, not built.** The owner's decisions are in [DECISIONS.md](DECISIONS.md).
 
 Sources are pinned: Conch at [`90e9dde`](https://github.com/njdaniel/conch/tree/90e9dde220b517eb9ecb58e323320be0ae1c2399) and Conch RPG at [`91dc2a3`](https://github.com/njdaniel/conch-rpg/tree/91dc2a3d370c9f20e16a6ccd2bfa79b7d0ce41e0), both read on 2026-12-21.
 
@@ -63,7 +63,7 @@ ADR-023 narrows what an agent *with a bot profile* can do. That suits a configur
 | To post without being asked: a reminder, a CI alert | Every post must name a trigger (§2.2) | No proactive delivery |
 | Private one-to-one conversation | No bots in DMs; the [DM routes](https://github.com/njdaniel/conch/blob/90e9dde220b517eb9ecb58e323320be0ae1c2399/internal/server/routes.go) refuse every agent today | A private channel instead |
 
-RPG's [roadmap phase 3](https://github.com/njdaniel/conch-rpg/blob/91dc2a3d370c9f20e16a6ccd2bfa79b7d0ce41e0/docs/ROADMAP.md) assumes it can adopt a bot profile. It can't until Conch designs a path for agents like these. That is owner decision OD-9.
+RPG's [roadmap phase 3](https://github.com/njdaniel/conch-rpg/blob/91dc2a3d370c9f20e16a6ccd2bfa79b7d0ce41e0/docs/ROADMAP.md) assumes it can adopt a bot profile. It can't until Conch designs a path for agents like these. OD-9 asks Conch for one.
 
 ### 2.4 Problems not to carry over
 
@@ -86,7 +86,7 @@ flowchart TB
         BOTS["conch-bots: configured chatbots (planned, Go)"]
         ADAPTER["conch-adapter: CLI runtimes (Go)"]
     end
-    subgraph AGENTS["conch-agents (license proposed: MIT)"]
+    subgraph AGENTS["conch-agents (license: MIT, added with the first code)"]
         SDK["Library (Go)"]
         VEC["Conformance vectors"]
     end

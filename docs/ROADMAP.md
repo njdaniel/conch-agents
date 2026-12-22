@@ -1,6 +1,6 @@
 # Roadmap
 
-**Status: proposed.** Only Milestone 0 is authorized. The language is decided: Go. Each later milestone starts when the owner approves it.
+**Status: plan accepted on 2026-12-22.** Nothing is built yet. Accepting the plan doesn't start the work: each milestone, including Milestone 1, starts when the owner says so.
 
 | Milestone | Result | Depends on |
 |---|---|---|
@@ -82,7 +82,7 @@ Extracted from M4, not designed in advance. Each is a separate owner decision.
 
 ## Issue hierarchy
 
-Drafts. They are filed under #1 after OD-10, using Conch's template: context, files, acceptance criteria, required tests, blocked by. Package paths are in the Go module `github.com/njdaniel/conch-agents`.
+M1 and M2 are filed as sub-issues of [#1](https://github.com/njdaniel/conch-agents/issues/1); the rest are drafts. Each uses Conch's template: context, files, acceptance criteria, required tests, blocked by. Package paths are in the Go module `github.com/njdaniel/conch-agents`.
 
 ### Milestone 1
 

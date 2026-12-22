@@ -1,12 +1,12 @@
 # Decisions
 
-**OD** decisions belong to the owner. **OD-1 is accepted**; the rest are proposed. **ED** decisions are routine engineering choices, open to challenge in review.
+**OD** decisions belong to the owner. **All twelve were accepted on 2026-12-22**, as recommended below. Changing one needs the owner again. **ED** decisions are routine engineering choices, open to challenge in review.
 
 ## Owner decisions
 
-| # | Question | Recommendation |
+| # | Question | Accepted answer |
 |---|---|---|
-| OD-1 | Language | **Accepted 2026-12-22: Go.** Conch RPG is rewritten in Go later |
+| OD-1 | Language | Go. Conch RPG is rewritten in Go later |
 | OD-2 | Library, runtime or service | An in-process library |
 | OD-3 | License | MIT |
 | OD-4 | Boundary with `conch-bots` | Separate purposes, shared test vectors, no ADR-023 amendment now |
@@ -15,7 +15,7 @@
 | OD-7 | Concurrency style | Settled by Go: blocking calls that take a `context.Context` |
 | OD-8 | Runtime dependencies for M1–M3 | The standard library, plus `modernc.org/sqlite` for state |
 | OD-9 | Ask Conch to design a path for agents with memory, member checks or proactive posts | Yes, as a Conch issue under Conch's process |
-| OD-10 | File the M1 and M2 issues | Yes, once OD-1 to OD-8 are settled |
+| OD-10 | File the M1 and M2 issues | Yes. Filing them doesn't start the work: the owner starts Milestone 1 separately |
 | OD-11 | Distribution and repository settings | Tagged Git releases until 1.0; protect the default branch; enable private vulnerability reporting |
 | OD-12 | Which thread replies count as invoking an agent | Only threads whose first message invoked it; the wider rule is an explicit option, which RPG uses |
 
@@ -58,7 +58,7 @@ The benchmark report recommended Python, only because RPG could have used the li
 - AGPL would discourage independent agents and wouldn't suit RPG.
 - **Go makes one mistake easier:** importing Conch's `pkg/schema` would compile and work, but would bring in AGPL terms. The library defines its own types, and CI rejects any import from the Conch module. Conch's copyright holders could choose to relicense that one package, which would remove the duplication. That is a decision for Conch.
 
-Until this is decided, the repository has no license and others can't legally reuse it. This is engineering advice, not legal advice.
+The license file is added with the first code (A1). Until then the repository has no license and others can't legally reuse it. This is engineering advice, not legal advice.
 
 ### OD-4 Boundary with `conch-bots`
 
@@ -66,7 +66,7 @@ Until this is decided, the repository has no license and others can't legally re
 
 ### OD-5 Ordinary agents for now
 
-The profiled-bot contract isn't built, and it wouldn't fit RPG, Personal or Projects ([ARCHITECTURE §2.3](ARCHITECTURE.md#23-limits-of-the-planned-profiled-bots)). The cost is that an agent can read everything in its channels, and Conch doesn't mark it as an LLM. This extends RPG's still-open [OD-1](https://github.com/njdaniel/conch-rpg/blob/91dc2a3d370c9f20e16a6ccd2bfa79b7d0ce41e0/docs/DECISIONS.md) to every application here, so please decide the two together.
+The profiled-bot contract isn't built, and it wouldn't fit RPG, Personal or Projects ([ARCHITECTURE §2.3](ARCHITECTURE.md#23-limits-of-the-planned-profiled-bots)). The cost is that an agent can read everything in its channels, and Conch doesn't mark it as an LLM. This extends RPG's [OD-1](https://github.com/njdaniel/conch-rpg/blob/91dc2a3d370c9f20e16a6ccd2bfa79b7d0ce41e0/docs/DECISIONS.md) to every application here. RPG's own decision is recorded in its repository, not by this one.
 
 ### OD-6 Hosted models
 
@@ -94,11 +94,11 @@ Suggested content for the Conch issue: let an agent disclose that it keeps memor
 
 ### OD-10 Filing issues
 
-[ROADMAP.md](ROADMAP.md#issue-hierarchy) holds the drafts. Nothing is filed until you approve.
+[ROADMAP.md](ROADMAP.md#issue-hierarchy) lists them. M1 and M2 are filed under [#1](https://github.com/njdaniel/conch-agents/issues/1). Later milestones get issues when the owner approves them.
 
 ### OD-11 Distribution and settings
 
-Go modules are published by tagging this repository, so there is no package registry to set up. Applications pin a version in `go.mod`, and `go.sum` checks its contents. The default branch `master` is unprotected.
+Go modules are published by tagging this repository, so there is no package registry to set up. Applications pin a version in `go.mod`, and `go.sum` checks its contents. Changes to `master` go through a pull request, and force pushes and deletion are blocked. CI becomes a required check once A1 adds it.
 
 ### OD-12 Thread follow-ups
 

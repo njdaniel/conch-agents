@@ -1,8 +1,8 @@
 # Conch Agents
 
-A proposed library for building AI agents that take part in [Conch](https://github.com/njdaniel/conch), the self-hosted chat and voice platform.
+A planned library for building AI agents that take part in [Conch](https://github.com/njdaniel/conch), the self-hosted chat and voice platform.
 
-**Status: design.** Nothing is built or released. It will be written in Go. The architecture is waiting for owner approval, and the code examples in the documents are sketches.
+**Status: design.** Nothing is built or released. It will be written in Go. The architecture was approved on 2026-12-22, and the code examples in the documents are sketches.
 
 ## What it is for
 
@@ -28,10 +28,10 @@ Conch stays in charge of identity, permissions and delivery, and works fully wit
 
 ## Documents
 
-- [Decisions](docs/DECISIONS.md): what the owner needs to decide, with recommendations. **Start here to review.**
+- [Decisions](docs/DECISIONS.md): what the owner decided, and why
 - [Architecture](docs/ARCHITECTURE.md): what exists, what would be shared, and who is responsible for what
 - [Security](docs/SECURITY.md): threat model and required controls
-- [Roadmap](docs/ROADMAP.md): milestones and draft issues
+- [Roadmap](docs/ROADMAP.md): milestones and issues
 - [Compatibility](docs/COMPATIBILITY.md): Conch versions, releases and rollback
 - [Go vs Python benchmark](docs/benchmarks/go-vs-python.md): what was measured before Go was chosen
 - [AGENTS.md](AGENTS.md): rules for contributors and coding agents
@@ -46,4 +46,4 @@ Conch stays in charge of identity, permissions and delivery, and works fully wit
 
 ## License
 
-Not decided yet; MIT is proposed ([OD-3](docs/DECISIONS.md#od-3-license-mit)). Until a license is added, no permission to reuse is granted.
+MIT ([OD-3](docs/DECISIONS.md#od-3-license-mit)). The license file is added with the first code. Until then, no permission to reuse is granted.
