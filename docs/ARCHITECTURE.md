@@ -6,7 +6,7 @@ Sources are pinned: Conch at [`90e9dde`](https://github.com/njdaniel/conch/tree/
 
 ## 1. Summary
 
-Conch Agents is a **library that an agent application imports**. Python is the provisional choice; the Go vs Python benchmark in [#2](https://github.com/njdaniel/conch-agents/issues/2) has [runtime results](benchmarks/go-vs-python.md) that support it, and the owner hasn't decided yet. The structure below doesn't depend on the answer, but the interface sketches and file names assume Python. It handles what every Conch agent has to get right: reading events, deciding whether it was addressed, answering at most once, calling a model within limits, and posting safely. The application supplies the behaviour.
+Conch Agents is a **library that an agent application imports**. It is written in **Go** ([OD-1](DECISIONS.md#od-1-language-go)). It handles what every Conch agent has to get right: reading events, deciding whether it was addressed, answering at most once, calling a model within limits, and posting safely. The application supplies the behaviour.
 
 - It is not a server, daemon, broker or hosted service.
 - It adds nothing that Conch needs in order to run.
@@ -37,6 +37,8 @@ The epics describe `conch-bots` as an existing worker. It isn't one yet, so ther
 
 RPG is the one working consumer. Its own checks pass at the pinned commit (103 tests passed; the golden mention test was skipped because it needs a Conch checkout).
 
+RPG is Python and the library is Go, so **Share** means *port the behaviour, using RPG's tests as the reference*. The code itself doesn't move.
+
 | Module | Lines | Verdict |
 |---|---|---|
 | [conch/client.py](https://github.com/njdaniel/conch-rpg/blob/91dc2a3d370c9f20e16a6ccd2bfa79b7d0ce41e0/src/conch_rpg/conch/client.py), [models.py](https://github.com/njdaniel/conch-rpg/blob/91dc2a3d370c9f20e16a6ccd2bfa79b7d0ce41e0/src/conch_rpg/conch/models.py) | 304 | **Share**, with the fixes in 2.4 |
@@ -63,14 +65,14 @@ ADR-023 narrows what an agent *with a bot profile* can do. That suits a configur
 
 RPG's [roadmap phase 3](https://github.com/njdaniel/conch-rpg/blob/91dc2a3d370c9f20e16a6ccd2bfa79b7d0ce41e0/docs/ROADMAP.md) assumes it can adopt a bot profile. It can't until Conch designs a path for agents like these. That is owner decision OD-9.
 
-### 2.4 Problems to fix while extracting
+### 2.4 Problems not to carry over
 
-Reading RPG's code turned up four things the shared version should do better. They are not known to have caused harm.
+Reading RPG's code turned up four things the library should do better. They are not known to have caused harm.
 
 1. **Size limits apply too late.** The Conch client and the provider code check `len(response.content)` after the whole body is in memory. The shared client streams and stops at the limit.
 2. **There is no total timeout.** `httpx` timeouts cover each operation, so a server that drips bytes can hold a call open. The shared client adds an overall deadline.
 3. **Guests can be answered from history they can't see.** Conch gives a guest's member entry a [`history_after`](https://github.com/njdaniel/conch/blob/90e9dde220b517eb9ecb58e323320be0ae1c2399/pkg/schema/testdata/channel-member-v1-guest.json) bound. RPG doesn't read it, so a guest who invokes the bot in a play channel could get an answer drawn from earlier messages. The shared context builder applies the bound (rules in [SECURITY T2](SECURITY.md#t2-leakage-across-users-channels-or-communities)). Guests are off by default in Conch and never enter private channels, so workshop channels aren't affected.
-4. **Link-local addresses count as local.** That range includes cloud metadata services. Python's `is_private` is also true for `169.254.169.254` and for the IPv6 metadata address `fd00:ec2::254`, so the shared check must exclude link-local, metadata and unspecified addresses explicitly.
+4. **Link-local addresses count as local.** That range includes cloud metadata services. Python's `is_private` is also true for `169.254.169.254` and for the IPv6 metadata address `fd00:ec2::254`, and Go's `IsPrivate` is true for the second, so the shared check must exclude link-local, metadata and unspecified addresses explicitly.
 
 ## 3. Shape of the system
 
@@ -85,16 +87,16 @@ flowchart TB
         ADAPTER["conch-adapter: CLI runtimes (Go)"]
     end
     subgraph AGENTS["conch-agents (license proposed: MIT)"]
-        SDK["Library"]
+        SDK["Library (Go)"]
         VEC["Conformance vectors"]
     end
     subgraph APPS["Applications, one process and one credential each"]
-        RPG["conch-rpg (MIT)"]
+        RPG["conch-rpg (MIT, Python today)"]
         PROJ["Conch Projects (future)"]
         PERS["Conch Personal (future)"]
         CUSTOM["Custom agents"]
     end
-    RPG -->|"pinned version"| SDK
+    RPG -.->|"after its Go rewrite"| SDK
     PROJ --> SDK
     PERS --> SDK
     CUSTOM --> SDK
@@ -113,9 +115,9 @@ No arrow leads from Conch to Conch Agents. Applications don't depend on one anot
 flowchart TB
     APP["Application: behaviour, memory, domain rules"] --> RUN["runner"]
     RUN --> CORE["core: events, scope, triggers, limits, prompt envelope"]
-    RUN --> T["Transport protocol"]
-    RUN --> P["Provider protocol"]
-    RUN --> S["State protocol"]
+    RUN --> T["Transport interface"]
+    RUN --> P["Provider interface"]
+    RUN --> S["State interface"]
     T --> REST["Conch REST"]
     T --> MEM["In-memory fake"]
     P --> OLL["Ollama"]
@@ -124,7 +126,7 @@ flowchart TB
     P --> MOCK["Mock"]
     S --> SQL["SQLite"]
     S --> OWN["The application's own tables"]
-    REST --> H["bounded HTTP client (httpx)"]
+    REST --> H["bounded HTTP client (net/http)"]
     OLL --> H
     OAI --> H
     ANT --> H
@@ -140,7 +142,7 @@ flowchart TB
 | Behaviour comes from | A profile and a system prompt | Code |
 | Conch identity | A profiled bot | An ordinary agent; profiled later if Conch allows it |
 | Memory, domain data | None | Owned by the application |
-| Language | Go, in Conch's module | Python |
+| Language | Go, in Conch's module | Go, in its own module |
 
 If all you need is a persona that answers mentions, use `conch-bots` once it ships. The reference agent here is an example and a test harness, not an alternative to it. The two share behaviour through conformance vectors, not code.
 
@@ -183,65 +185,71 @@ sequenceDiagram
 
 These are sketches to show size and ownership. M1 settles names and details.
 
-```python
-@dataclass(frozen=True)
-class Scope:
-    instance: str            # normalized server origin
-    community: str           # "default" until Conch serves more than one
-    channel_id: int          # never the channel name, which can change
-    audience: str = "channel"  # channel-wide, or a canonical key for a whisper or net
+```go
+package core
 
-@dataclass(frozen=True)
-class Principal:
-    id: int
-    kind: Literal["human", "agent"]
-    name: str
-    is_guest: bool = False
-    history_after: int | None = None  # None on a guest means "sees nothing"
+type Scope struct {
+	Instance  string // normalized server origin
+	Community string // "default" until Conch serves more than one
+	ChannelID int64  // never the channel name, which can change
+	Audience  string // "channel", or a canonical key for a whisper or net
+}
 
-@dataclass(frozen=True)
-class Event:
-    id: int
-    scope: Scope
-    author: Principal        # from Conch, never from message text
-    created_at: datetime
-    text: str                # untrusted
-    thread_root_id: int = 0
+type Principal struct {
+	ID           int64
+	Kind         Kind // KindHuman or KindAgent; the zero value is invalid
+	Name         string
+	Guest        bool
+	HistoryAfter *int64 // nil on a guest means "sees nothing"
+}
 
-class Transport(Protocol):
-    async def identity(self) -> Principal: ...
-    async def resolve(self, channel_name: str) -> Scope: ...
-    async def events(self, scope: Scope, after: int) -> Page: ...
-    async def event(self, scope: Scope, event_id: int) -> Event | None: ...  # a thread root
-    async def recent(self, scope: Scope, limit: int) -> Sequence[Event]: ...
-    async def members(self, scope: Scope) -> Sequence[Principal]: ...
-    async def reply(self, to: Event, text: str) -> int: ...
+type Event struct {
+	ID           int64
+	Scope        Scope
+	Author       Principal // from Conch, never from message text
+	CreatedAt    time.Time
+	Text         string // untrusted
+	ThreadRootID int64
+}
 
-class Provider(Protocol):
-    def identity(self) -> ProviderIdentity: ...   # adapter, endpoint, model, hosted or local
-    async def chat(self, request: ChatRequest) -> ChatResponse: ...
+type Transport interface {
+	Identity(ctx context.Context) (Principal, error)
+	Resolve(ctx context.Context, channelName string) (Scope, error)
+	Events(ctx context.Context, s Scope, after int64) (Page, error)
+	Event(ctx context.Context, s Scope, id int64) (*Event, error) // a thread root
+	Recent(ctx context.Context, s Scope, limit int) ([]Event, error)
+	Members(ctx context.Context, s Scope) ([]Principal, error)
+	Reply(ctx context.Context, to Event, text string) (int64, error)
+}
 
-class State(Protocol):
-    def cursor(self, scope: Scope) -> int | None: ...
-    def set_cursor(self, scope: Scope, event_id: int) -> None: ...
-    def reset_cursor(self, scope: Scope, event_id: int) -> None: ...
-    def claim(self, scope: Scope, event_id: int, thread_root_id: int) -> bool: ...
-    def finish(self, scope: Scope, event_id: int, outcome: Outcome, reply_id: int | None) -> None: ...
-    def replied_in_thread(self, scope: Scope, thread_root_id: int) -> bool: ...
+type Provider interface {
+	Identity() ProviderIdentity // adapter, endpoint, model, hosted or local
+	Chat(ctx context.Context, r ChatRequest) (ChatResponse, error)
+}
 
-class Agent(Protocol):
-    async def handle(self, invocation: Invocation) -> Reply | None: ...
+type State interface {
+	Cursor(s Scope) (id int64, ok bool, err error)
+	SetCursor(s Scope, id int64) error
+	ResetCursor(s Scope, id int64) error
+	Claim(s Scope, id, threadRootID int64) (fresh bool, err error)
+	Finish(s Scope, id int64, o Outcome, replyID int64) error
+	RepliedInThread(s Scope, threadRootID int64) (bool, error)
+}
+
+type Agent interface {
+	Handle(ctx context.Context, in Invocation) (*Reply, error) // nil means no reply
+}
 ```
 
 Design notes:
 
-- **`State` mirrors methods RPG already has** ([store.py](https://github.com/njdaniel/conch-rpg/blob/91dc2a3d370c9f20e16a6ccd2bfa79b7d0ce41e0/src/conch_rpg/memory/store.py)), including its outcomes `replied`, `dropped` and `failed`. RPG can implement it over its existing tables, mapping the scope to its configured channel name, with no data migration. Its tables are keyed by channel *name* alone, so on its own that would let a recreated channel, or another server, inherit old cursors and claims. The library therefore keeps a small file of its own that records the server, the agent's id and each channel's name and id. It refuses to start if they no longer match. Token budgets live in the same file.
-- **Whoever implements `State` must keep a second process out.** The SQLite version locks its file. RPG has to add the same protection in C3; today it only documents the rule.
-- **`reset_cursor` also forgets claims past the new position**, as RPG's does, because those message ids may be reused after a restore.
+- **`State` follows semantics RPG already proved** ([store.py](https://github.com/njdaniel/conch-rpg/blob/91dc2a3d370c9f20e16a6ccd2bfa79b7d0ce41e0/src/conch_rpg/memory/store.py)), including its outcomes `replied`, `dropped` and `failed`. RPG keys its tables by channel *name* alone, which would let a recreated channel, or another server, inherit old cursors and claims. The library keys by the whole scope. It also records the server, the agent's id and each channel's name and id, and refuses to start if they no longer match.
+- **Whoever implements `State` must keep a second process out.** The SQLite version locks its file.
+- **`ResetCursor` also forgets claims past the new position**, as RPG's does, because those message ids may be reused after a restore.
 - **Conch addresses channels by name**, but ids are what stay true. The transport resolves names through `GET /v1/channels`, and stops handling a channel if a message or a fresh lookup shows a different id.
 - **`Transport.reply` takes the event being answered**, not a channel. A reply always goes to the trigger's thread and audience. Posting without a trigger is deliberately missing until M4.
 - **Errors come from closed sets** and never carry tokens, prompts or message text. Provider errors keep the six kinds that ADR-023 and RPG share: `timeout`, `rate_limited`, `auth`, `refused`, `bad_response`, `unavailable`.
-- **Cancellation** is ordinary task cancellation, triggered by shutdown, a deadline, or a Conch `cancel` intervention once B5 lands. A model call already sent can't be recalled; its output is discarded.
+- **Cancellation** uses the `context.Context`, triggered by shutdown, a deadline, or a Conch `cancel` intervention once B5 lands. A model call already sent can't be recalled; its output is discarded.
 - **Whispers and nets are ignored by default**, as RPG does today. An application that opts in gets context partitioned by audience and replies in kind.
 - **Unknown fields are tolerated** and missing required ones are errors, because Conch adds fields over time.
 

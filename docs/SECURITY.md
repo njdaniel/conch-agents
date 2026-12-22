@@ -61,7 +61,7 @@ Until Conch offers a narrower path:
 ### T2. Leakage across users, channels or communities
 
 - **[Conch]** Membership, whisper and guest visibility rules on every read.
-- **[Framework]** Context, claims and cursors are keyed by (instance, community, channel, audience), so one invocation can't draw on two scopes. RPG's tables are keyed by channel name only; the library's identity check covers the difference ([ARCHITECTURE §5](ARCHITECTURE.md#5-interfaces)). Context is limited to what the invoker could see (rules below). Whispers and nets are ignored unless the application opts in, and replies keep the trigger's audience. One process holds one Conch credential.
+- **[Framework]** Context, claims and cursors are keyed by (instance, community, channel, audience), so one invocation can't draw on two scopes. RPG's current tables are keyed by channel name only, so its Go rewrite must widen the key ([ARCHITECTURE §5](ARCHITECTURE.md#5-interfaces)). Context is limited to what the invoker could see (rules below). Whispers and nets are ignored unless the application opts in, and replies keep the trigger's audience. One process holds one Conch credential.
 - **[Framework]** History bound, matching Conch's [own rule](https://github.com/njdaniel/conch/blob/90e9dde220b517eb9ecb58e323320be0ae1c2399/internal/server/store/audience.go):
   - a message counts by its **thread root's** id, so a new reply in an old thread stays hidden;
   - the bound applies to **any** member with `history_after`, not only current guests;

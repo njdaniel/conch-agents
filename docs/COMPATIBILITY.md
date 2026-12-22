@@ -11,7 +11,7 @@
 
 Once there are releases, this table lists each version with the Conch commits and RPG versions it was tested against. Only tested combinations are listed as supported.
 
-## Conch routes used in M1–M3
+## Conch routes used in M1–M2
 
 | Route | Manifest needs | Purpose |
 |---|---|---|
@@ -39,14 +39,15 @@ The library doesn't send `in_reply_to` or `bot_revision`, and doesn't support a 
 
 ## Versioning
 
+- The library supports the two newest Go releases, as Go itself does.
 - Semantic versioning. Before 1.0, a minor version may break the API, and the changelog says how to migrate.
 - 1.0 requires two applications in regular use and a completed security review.
 - Conformance vectors carry their own version. A changed expectation is a breaking change.
-- Applications pin an exact version and lockfile hash. Security fixes go to the latest minor version.
+- Applications pin a version in `go.mod`; `go.sum` checks its contents. A breaking release after 1.0 changes the module path, as Go requires. Security fixes go to the latest minor version.
 
 ## Upgrade and rollback
 
 - The library's own state file has a schema version. Upgrades are applied forward, after a backup copy is made.
 - Older code refuses a newer state file instead of guessing.
 - Restoring an old state file can repeat replies to recent messages. Wait longer than the trigger age limit before restarting, or start from the newest message.
-- RPG keeps its own database and schema and configuration format throughout the migration, so rolling back is a dependency and code revert. The library's extra identity and budget file is left behind and ignored. C2 and C3 must each prove this by rolling back with a real configuration, including a hosted one.
+- RPG stays on its Python version until its Go rewrite (M3) is proven. The rewrite must open an existing campaign database, and going back to Python must be tested with a real configuration, including a hosted one.

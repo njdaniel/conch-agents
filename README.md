@@ -2,7 +2,7 @@
 
 A proposed library for building AI agents that take part in [Conch](https://github.com/njdaniel/conch), the self-hosted chat and voice platform.
 
-**Status: design.** Nothing is built or released. Python is the provisional choice, and the [runtime benchmark](docs/benchmarks/go-vs-python.md) supports it; the owner hasn't decided yet. The architecture is waiting for owner approval, and the code examples in the documents are sketches.
+**Status: design.** Nothing is built or released. It will be written in Go. The architecture is waiting for owner approval, and the code examples in the documents are sketches.
 
 ## What it is for
 
@@ -10,9 +10,9 @@ Every Conch agent has to solve the same problems: knowing when it was addressed,
 
 | Application | Role | Status |
 |---|---|---|
-| [Conch RPG](https://github.com/njdaniel/conch-rpg) | AI game master with campaign memory | Working prototype; first planned user |
-| Conch Projects | Project knowledge, CI and repository help | Future |
-| Conch Personal | Personal notes, reminders and planning | Future |
+| [Conch RPG](https://github.com/njdaniel/conch-rpg) | AI game master with campaign memory | Working Python prototype; moves to Go and this library later |
+| Conch Projects | Project knowledge, CI and repository help | Future; a candidate for first user |
+| Conch Personal | Personal notes, reminders and planning | Future; a candidate for first user |
 | Custom agents | Anything else | Future |
 
 ```mermaid
@@ -33,6 +33,7 @@ Conch stays in charge of identity, permissions and delivery, and works fully wit
 - [Security](docs/SECURITY.md): threat model and required controls
 - [Roadmap](docs/ROADMAP.md): milestones and draft issues
 - [Compatibility](docs/COMPATIBILITY.md): Conch versions, releases and rollback
+- [Go vs Python benchmark](docs/benchmarks/go-vs-python.md): what was measured before Go was chosen
 - [AGENTS.md](AGENTS.md): rules for contributors and coding agents
 
 ## Tracking

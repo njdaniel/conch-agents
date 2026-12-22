@@ -2,9 +2,11 @@
 
 Runtime results for [#2](https://github.com/njdaniel/conch-agents/issues/2), measured on 2026-12-21. The coding-agent productivity experiment in that issue **has not been run**.
 
+> **Decision, 2026-12-22: the owner chose Go**, accepting that Conch RPG will be rewritten later. The recommendation below is kept as written before that decision. It favoured Python only because RPG could have used the library at once. See [OD-1](../DECISIONS.md#od-1-language-go).
+
 ## Recommendation
 
-**Python, on the runtime evidence.** Go is clearly lighter, but the difference doesn't matter at the scale these applications are expected to run at. Reuse and compatibility with Conch RPG then decide it. The final decision is Nick's.
+**Python, on the runtime evidence.** Go is clearly lighter, but the difference doesn't matter at the scale these applications are expected to run at. Reuse and compatibility with Conch RPG then decide it. The final decision was Nick's.
 
 The rules were written into [OD-1](../DECISIONS.md) before any measurement:
 
@@ -118,7 +120,7 @@ In the 30-minute soak at 10 answers per second, all four variants answered 18,00
 | Reminders under load | Checked for correctness only |
 | Free-threaded Python, `uvloop`, other Python versions, macOS, Windows | Out of scope for a first pass |
 | A mixed Go and Python design | No result justified building one |
-| **Paired coding-agent runs (time, tokens, defects)** | Awaiting Nick's decision on the token cost. This acceptance criterion in #2 is still open |
+| **Paired coding-agent runs (time, tokens, defects)** | The language was chosen without it. This acceptance criterion in #2 is unmet |
 
 ## Decision matrix
 
