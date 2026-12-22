@@ -1,6 +1,6 @@
 # Roadmap
 
-**Status: plan accepted on 2026-12-22.** Nothing is built yet. Accepting the plan doesn't start the work: each milestone, including Milestone 1, starts when the owner says so.
+**Status: plan accepted on 2026-12-22.** The owner started Milestone 1 the same day. Each later milestone starts when the owner says so.
 
 | Milestone | Result | Depends on |
 |---|---|---|
