@@ -1,6 +1,6 @@
 # Agent identities, personalities and profiles
 
-**Status: draft for #7, reviewed on 2026-12-22, not approved, nothing built.** [CONTRACTS.md](CONTRACTS.md) wins where the two differ. Milestones 1 and 2 get only one small request from here (§3.7). Issues are `IDN-n`, decisions `IDN-Dn`.
+**Status: accepted as the direction on 2026-12-22, nothing built.** Each step still needs the owner's go-ahead. [CONTRACTS.md](CONTRACTS.md) wins where the two differ. Milestones 1 and 2 get only one small request from here (§3.7). Issues are `IDN-n`, decisions `IDN-Dn`.
 
 Sources: Conch at [`e7881fb`](https://github.com/njdaniel/conch/tree/e7881fbcea7a2c4802203e2b36d20e287ddb61b9), Conch RPG at [`91dc2a3`](https://github.com/njdaniel/conch-rpg/tree/91dc2a3d370c9f20e16a6ccd2bfa79b7d0ce41e0). Figures are [M] measured, [P] published or [E] estimated.
 

@@ -1,6 +1,6 @@
 # Multi-agent coordination
 
-**Status: draft, reviewed on 2026-12-22, not approved, nothing built.** Design for [#9](https://github.com/njdaniel/conch-agents/issues/9). [CONTRACTS.md](CONTRACTS.md) holds the shared rules and wins over this page. `Work`, `Action` and `Grant` are defined in [autonomy.md](autonomy.md).
+**Status: accepted as the direction on 2026-12-22, nothing built.** Each step still needs the owner's go-ahead. Design for [#9](https://github.com/njdaniel/conch-agents/issues/9). [CONTRACTS.md](CONTRACTS.md) holds the shared rules and wins over this page. `Work`, `Action` and `Grant` are defined in [autonomy.md](autonomy.md).
 
 Conch was read at [`e7881fb`](https://github.com/njdaniel/conch/tree/e7881fbcea7a2c4802203e2b36d20e287ddb61b9) and Conch RPG at [`91dc2a3`](https://github.com/njdaniel/conch-rpg/tree/91dc2a3d370c9f20e16a6ccd2bfa79b7d0ce41e0), on 2026-12-22. Figures are marked **[M]** measured by us, **[P]** published elsewhere, or **[E]** estimated.
 

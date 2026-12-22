@@ -295,6 +295,7 @@ func TestTextIsNotPrinted(t *testing.T) {
 		Invocation{e, []Event{e}}, &Invocation{e, []Event{e}},
 		m, &m, []ChatMessage{m}, req, &req,
 		ChatResponse{Text: secret}, &ChatResponse{Text: secret}, Reply{secret}, &Reply{secret},
+		Result{&Reply{secret}}, &Result{&Reply{secret}}, Result{},
 	} {
 		for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%d"} {
 			if out := fmt.Sprintf(verb, v); strings.Contains(out, secret) || strings.Contains(out, fmt.Sprintf("%x", secret)) {

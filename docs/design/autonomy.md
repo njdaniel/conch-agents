@@ -1,6 +1,6 @@
 # Autonomous tasks, scheduling and tools (#8)
 
-**Status: draft, reviewed on 2026-12-22, not approved, nothing built.** [CONTRACTS.md](CONTRACTS.md) holds the shared rules and wins over this page. Milestones 1 and 2 get only the small requests in [CONTRACTS §9](CONTRACTS.md#9-small-requests-to-milestones-1-and-2).
+**Status: accepted as the direction on 2026-12-22, nothing built.** Each step still needs the owner's go-ahead. [CONTRACTS.md](CONTRACTS.md) holds the shared rules and wins over this page. Milestones 1 and 2 get only the small requests in [CONTRACTS §9](CONTRACTS.md#9-small-requests-to-milestones-1-and-2).
 
 Conch is cited at [`e7881fb`](https://github.com/njdaniel/conch/tree/e7881fbcea7a2c4802203e2b36d20e287ddb61b9), read on 2026-12-22. Figures are **[M]** measured by us, **[P]** published or **[E]** estimated.
 

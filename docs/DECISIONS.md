@@ -1,6 +1,6 @@
 # Decisions
 
-**OD** decisions belong to the owner. **All twelve were accepted on 2026-12-22**, as recommended below. Changing one needs the owner again. **ED** decisions are routine engineering choices, open to challenge in review.
+**OD** decisions belong to the owner. **All were accepted on 2026-12-22**, as recommended below. Changing one needs the owner again. **ED** decisions are routine engineering choices, open to challenge in review.
 
 ## Owner decisions
 
@@ -18,6 +18,9 @@
 | OD-10 | File the M1 and M2 issues | Yes. Filing them doesn't start the work: the owner starts Milestone 1 separately |
 | OD-11 | Distribution and repository settings | Tagged Git releases until 1.0; protect the default branch; enable private vulnerability reporting |
 | OD-12 | Which thread replies count as invoking an agent | Only threads whose first message invoked it; the wider rule is an explicit option, which RPG uses |
+| OD-13 | Direction for memory, voice, personality, autonomy and multi-agent (#5 to #9) | [The designs](design/README.md) and their [shared rules](design/CONTRACTS.md). Each step still needs the owner's go-ahead |
+| OD-14 | Personality files | JSON, separate from Conch's bot profile |
+| OD-15 | First application in Milestone 4 | Conch Personal: reminders, then memory |
 
 ### OD-1 Language: Go
 
