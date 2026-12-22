@@ -2,7 +2,9 @@ package sqlite
 
 import (
 	"bufio"
+	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"os"
@@ -10,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -45,6 +48,7 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(1)
 	}
+	fmt.Println(steps)
 	os.Exit(0)
 }
 
@@ -123,17 +127,31 @@ func command(t *testing.T, mode, path string, killAt int) *exec.Cmd {
 	return cmd
 }
 
-// run reports whether the child finished. Being killed is the other outcome.
-func run(t *testing.T, mode, path string, killAt int) bool {
+// run returns how many steps the child took, or zero if it was killed.
+func run(t *testing.T, mode, path string, killAt int) int {
 	t.Helper()
 	out, err := command(t, mode, path, killAt).CombinedOutput()
 	if err == nil {
-		return true
+		steps, err := strconv.Atoi(strings.TrimSpace(string(out)))
+		if err != nil {
+			t.Fatalf("%s said %q", mode, out)
+		}
+		return steps
 	}
 	if killAt == 0 || len(out) > 0 {
 		t.Fatalf("%s, killed at %d: %v: %s", mode, killAt, err, out)
 	}
-	return false
+	return 0
+}
+
+// refuseSecondProcess fails unless the file is locked for another process.
+func refuseSecondProcess(t *testing.T, path string) {
+	t.Helper()
+	err := command(t, "agent", path, 0).Run()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 3 {
+		t.Fatalf("second process: %v, want exit code 3 (locked)", err)
+	}
 }
 
 // checkActs fails if any event was acted on twice, and returns how many were.
@@ -154,39 +172,42 @@ func checkActs(t *testing.T, path string) int {
 }
 
 func TestKilledAtEveryStep(t *testing.T) {
+	t.Parallel()
 	for _, start := range []string{"new file", "file to upgrade"} {
+		prepare := func(t *testing.T) string {
+			path := filepath.Join(t.TempDir(), "state.db")
+			if start == "file to upgrade" {
+				mustClose(t, mustOpen(t, path, testConfig()))
+			}
+			return path
+		}
 		t.Run(start, func(t *testing.T) {
-			t.Parallel()
-			for n := 1; ; n++ {
-				path := filepath.Join(t.TempDir(), "state.db")
-				if start == "file to upgrade" {
-					mustClose(t, mustOpen(t, path, testConfig()))
-				}
-				finished := run(t, "agent", path, n)
-				if !finished {
-					run(t, "agent", path, 0) // it must also be able to lock the file again
-				}
-				acted := checkActs(t, path)
-				if acted < 2 { // one crash loses at most one reply
-					t.Fatalf("killed at %d: only %d of 3 events were acted on", n, acted)
-				}
-				s := mustOpen(t, path, crashConfig())
-				for id := int64(1); id <= 3; id++ {
-					claim(t, s, id, false)
-				}
-				mustClose(t, s)
-				if finished {
-					if n < 30 || acted != 3 {
-						t.Fatalf("only %d steps, %d acts", n, acted)
+			path := prepare(t)
+			steps := run(t, "agent", path, 0)
+			if n := checkActs(t, path); steps < 30 || n != 3 {
+				t.Fatalf("%d steps, %d acts", steps, n)
+			}
+			for n := 1; n <= steps; n++ {
+				t.Run(strconv.Itoa(n), func(t *testing.T) {
+					t.Parallel()
+					path := prepare(t)
+					run(t, "agent", path, n)
+					run(t, "agent", path, 0)                    // it must also be able to lock the file again
+					if acted := checkActs(t, path); acted < 2 { // one crash loses at most one reply
+						t.Fatalf("only %d of 3 events were acted on", acted)
 					}
-					return
-				}
+					s := mustOpen(t, path, crashConfig())
+					for id := int64(1); id <= 3; id++ {
+						claim(t, s, id, false)
+					}
+				})
 			}
 		})
 	}
 }
 
 func TestKilledDuringReset(t *testing.T) {
+	t.Parallel()
 	undone, done := 0, 0
 	for n := 1; ; n++ {
 		path := filepath.Join(t.TempDir(), "state.db")
@@ -198,7 +219,7 @@ func TestKilledDuringReset(t *testing.T) {
 			t.Fatal(err)
 		}
 		mustClose(t, s)
-		finished := run(t, "reset", path, n)
+		finished := run(t, "reset", path, n) > 0
 
 		s = mustOpen(t, path, crashConfig())
 		cursor, _, err := s.Cursor(general)
@@ -225,6 +246,7 @@ func TestKilledDuringReset(t *testing.T) {
 
 // TestKilledAtAnyMoment also hits the moments inside SQLite's own commit.
 func TestKilledAtAnyMoment(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "state.db")
 	for i := range 15 {
 		cmd := command(t, "loop", path, 0)
@@ -244,20 +266,12 @@ func TestKilledAtAnyMoment(t *testing.T) {
 
 func TestSecondProcessIsRefused(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.db")
-	refused := func(path string) {
-		t.Helper()
-		err := command(t, "agent", path, 0).Run()
-		var exit *exec.ExitError
-		if !errors.As(err, &exit) || exit.ExitCode() != 3 {
-			t.Fatalf("second process: %v, want exit code 3 (locked)", err)
-		}
-	}
 	s := mustOpen(t, path, crashConfig())
-	refused(path)
+	refuseSecondProcess(t, path)
 	claim(t, s, 1, true)
-	refused(path) // still, after a write
+	refuseSecondProcess(t, path) // still, after a write
 	if link := path + ".link"; os.Symlink(path, link) == nil {
-		refused(link)
+		refuseSecondProcess(t, link)
 	}
 	mustClose(t, s)
 
@@ -279,4 +293,143 @@ func TestSecondProcessIsRefused(t *testing.T) {
 	}
 	s = mustOpen(t, path, crashConfig())
 	claim(t, s, 1, false)
+}
+
+func TestCancelledQueryKeepsTheLock(t *testing.T) {
+	const endless = `WITH RECURSIVE r(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM r) SELECT count(*) FROM r`
+	path := filepath.Join(t.TempDir(), "state.db")
+	s := mustOpen(t, path, crashConfig())
+	id := int64(0)
+	for name, cancelled := range map[string]func(context.Context) error{
+		"query": func(ctx context.Context) error {
+			var n int
+			return s.DB().QueryRowContext(ctx, endless).Scan(&n)
+		},
+		"statement": func(ctx context.Context) error {
+			_, err := s.DB().ExecContext(ctx, `CREATE TABLE big AS `+endless)
+			return err
+		},
+		"transaction": func(ctx context.Context) error {
+			tx, err := s.DB().BeginTx(ctx, nil)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = tx.Rollback() }()
+			_, err = tx.ExecContext(ctx, `INSERT INTO app `+endless)
+			return err
+		},
+	} {
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		err := cancelled(ctx)
+		cancel()
+		if err == nil {
+			t.Fatalf("%s wasn't cancelled", name)
+		}
+		refuseSecondProcess(t, path)
+		id++
+		claim(t, s, id, true)
+		claim(t, s, id, false)
+		if _, err := s.DB().Exec(`INSERT INTO app VALUES (1)`); err != nil {
+			t.Errorf("after a cancelled %s: %v", name, err)
+		}
+	}
+}
+
+// TestLostConnectionEndsTheStore closes the connection in the ways that
+// database/sql offers. The lock goes with it, so nothing may work afterwards.
+func TestLostConnectionEndsTheStore(t *testing.T) {
+	for name, lose := range map[string]func(*sql.DB){
+		"lifetime": func(db *sql.DB) { db.SetConnMaxLifetime(time.Nanosecond) },
+		"no idle":  func(db *sql.DB) { db.SetMaxIdleConns(-1) },
+		"raw": func(db *sql.DB) {
+			c, err := db.Conn(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = c.Raw(func(any) error { return driver.ErrBadConn })
+			_ = c.Close()
+		},
+	} {
+		path := filepath.Join(t.TempDir(), "state.db")
+		s := mustOpen(t, path, crashConfig())
+		claim(t, s, 1, true)
+		lose(s.DB())
+		time.Sleep(time.Millisecond)
+		_, _ = s.DB().Exec(`SELECT 1`)
+		second := mustOpen(t, path, crashConfig())
+		mustClose(t, second) // even once it is free again
+		for range 2 {
+			if fresh, err := s.Claim(general, 2, 0); fresh || err != core.StateUnavailable {
+				t.Errorf("%s: Claim = %v, %v", name, fresh, err)
+			}
+		}
+	}
+}
+
+// TestOpenDuringCreation starts a second Open just before the first closes the
+// file that it created. If the second could lock it by then, that close would
+// drop the lock.
+func TestOpenDuringCreation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.db")
+	old := atStep
+	defer func() { atStep = old }()
+	second := make(chan *Store, 1)
+	var once sync.Once
+	atStep = func(step string) {
+		if step != "file created" {
+			return
+		}
+		once.Do(func() {
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				s, _ := Open(path, crashConfig())
+				second <- s
+			}()
+			select {
+			case <-done:
+			case <-time.After(200 * time.Millisecond): // it is waiting, as it should
+			}
+		})
+	}
+	first, _ := Open(path, crashConfig())
+	open := 0
+	for _, s := range []*Store{first, <-second} {
+		if s != nil {
+			open++
+			refuseSecondProcess(t, path)
+			mustClose(t, s)
+		}
+	}
+	if open > 1 { // none is possible, if they stopped each other
+		t.Fatalf("%d stores on one file", open)
+	}
+}
+
+func TestConcurrentCreation(t *testing.T) {
+	for range 20 {
+		path := filepath.Join(t.TempDir(), "state.db")
+		stores := make([]*Store, 8)
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for i := range stores {
+			wg.Go(func() {
+				<-start
+				stores[i], _ = Open(path, crashConfig())
+			})
+		}
+		close(start)
+		wg.Wait()
+		open := 0
+		for _, s := range stores {
+			if s != nil {
+				open++
+				refuseSecondProcess(t, path)
+				mustClose(t, s)
+			}
+		}
+		if open > 1 {
+			t.Fatalf("%d stores on one file", open)
+		}
+	}
 }

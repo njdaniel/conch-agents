@@ -120,8 +120,9 @@ Until Conch offers a narrower path:
 ### T9. Duplicate actions after a restart or reconnect
 
 - **[Conch]** One reply per trigger for profiled bots (*planned*). Nothing equivalent for ordinary agents.
-- **[Framework]** Claims each trigger durably before any side effect, never retries a post and drops old triggers. The built-in SQLite state locks its file against a second process.
-- **[App]** An application with its own state store must provide that lock itself.
+- **[Framework]** Claims each trigger durably before any side effect, never retries a post and drops old triggers. The built-in SQLite state locks its file against a second process, and stops for good if it loses that lock. It refuses a file with a second hard link (on Unix), and an application database whose settings could lose a claim in a power cut.
+- **[App]** An application with its own state store must provide that lock itself, and so must one that supplies the database.
+- **[App]** Keep the state file on a local disk. In a container, mount its directory and not the single file, so that SQLite's journal survives with it. Never open the file in the agent's own process, not even to copy it: on Unix that drops the lock.
 - **[App]** Give each external action its own key, recorded before the call. Report an unknown outcome as unknown.
 - **Residual:** a reply can be lost. Restoring an old state file can repeat recent replies, limited by the trigger age limit. Two installations with separate state would both answer.
 - **Tests:** a crash at every step; overlapping pages; a timeout after the server accepted the post; a second process is refused; channel history that went backwards.

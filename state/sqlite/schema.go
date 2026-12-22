@@ -3,11 +3,14 @@ package sqlite
 import (
 	"database/sql"
 	"errors"
+	"fmt"
+	"hash/fnv"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
-	"time"
 
 	"github.com/njdaniel/conch-agents/core"
 )
@@ -16,8 +19,9 @@ import (
 // number of Steps that have run, so only ever add to the end of Steps.
 //
 // All pending steps of all components run in one transaction, after a backup.
-// A step must not end that transaction. Its error is reported only as
-// core.StateUnavailable, because its text may hold anything.
+// A step must not end that transaction, and INSERT OR ROLLBACK can end it too.
+// Its error is reported only as core.StateUnavailable, because its text may
+// hold anything. It can't add a trigger to the library's tables.
 type Component struct {
 	Name  string
 	Steps []func(*sql.Tx) error
@@ -84,8 +88,8 @@ func (c Config) components() ([]Component, error) {
 	return all, nil
 }
 
-// setUp brings the tables up to date and checks that the file belongs to this
-// server, agent and channels. A refused file is left as it was.
+// setUp checks that the file belongs to this server, agent and channels, and
+// brings the tables up to date. A refused file is left as it was.
 func (s *Store) setUp(cfg Config, components []Component) error {
 	have, empty, err := s.versions()
 	if err != nil {
@@ -105,47 +109,46 @@ func (s *Store) setUp(cfg Config, components []Component) error {
 			return core.StateNewerSchema
 		}
 	}
-
-	backup := ""
+	created := have[library.Name] == 0
+	if !created {
+		if err := s.identify(cfg); err != nil {
+			return s.reduce(err)
+		}
+	}
 	if pending && !empty {
-		if backup, err = s.backUp(); err != nil {
+		if err := s.backUp(have); err != nil {
 			return err
 		}
 	}
-	err = s.write(func(tx *sql.Tx) error {
+	return s.write(func(tx *sql.Tx) error {
 		for _, c := range components {
 			if err := upgrade(tx, c, have[c.Name]); err != nil {
 				return err
 			}
 		}
-		if have[library.Name] == 0 {
+		if created {
 			if _, err := tx.Exec(`INSERT INTO conch_agents_file VALUES (1, ?, ?, ?)`,
 				cfg.Instance, cfg.Community, cfg.AgentID); err != nil {
 				return err
 			}
 		}
-		return identify(tx, cfg)
+		for name, id := range cfg.Channels {
+			if _, err := tx.Exec(`INSERT INTO conch_agents_channels (id, name) VALUES (?, ?)
+				ON CONFLICT (id) DO UPDATE SET name = excluded.name`, id, name); err != nil {
+				return err
+			}
+		}
+		// A trigger could quietly undo a claim.
+		var triggers int
+		if err := tx.QueryRow(`SELECT count(*) FROM sqlite_schema WHERE type = 'trigger'
+			AND tbl_name LIKE 'conch\_agents\_%' ESCAPE '\'`).Scan(&triggers); err != nil {
+			return err
+		}
+		if triggers > 0 {
+			return core.StateCorrupt
+		}
+		return nil
 	})
-	if err != nil && backup != "" {
-		// Nothing changed, so a program that keeps restarting shouldn't fill
-		// the disk. If the commit's own result is unknown, keep the copy.
-		if now, _, verr := s.versions(); verr == nil && sameVersions(now, have) {
-			_ = os.Remove(backup)
-		}
-	}
-	return err
-}
-
-func sameVersions(a, b map[string]int) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for k, v := range a {
-		if b[k] != v {
-			return false
-		}
-	}
-	return true
 }
 
 // versions reads the version of every component in the file. empty means that
@@ -175,12 +178,15 @@ func (s *Store) versions() (have map[string]int, empty bool, err error) {
 		if err := rows.Scan(&name, &version); err != nil {
 			return nil, false, s.reduce(err)
 		}
+		if version < 1 {
+			return nil, false, core.StateCorrupt
+		}
 		have[name] = version
 	}
 	if err := rows.Err(); err != nil {
 		return nil, false, s.reduce(err)
 	}
-	if have[library.Name] < 1 { // both are created in one transaction
+	if have[library.Name] == 0 { // both are created in one transaction
 		return nil, false, core.StateCorrupt
 	}
 	return have, false, nil
@@ -197,8 +203,16 @@ func upgrade(tx *sql.Tx, c Component, from int) error {
 		return err
 	}
 	for _, step := range c.Steps[from:] {
+		// If the step hid an error that ended the transaction, the savepoint
+		// is gone too, and the release fails.
+		if _, err := tx.Exec(`SAVEPOINT conch_agents_step`); err != nil {
+			return err
+		}
 		if err := step(tx); err != nil {
 			return core.StateUnavailable
+		}
+		if _, err := tx.Exec(`RELEASE conch_agents_step`); err != nil {
+			return err
 		}
 	}
 	_, err := tx.Exec(`INSERT INTO conch_agents_components VALUES (?, ?)
@@ -206,11 +220,12 @@ func upgrade(tx *sql.Tx, c Component, from int) error {
 	return err
 }
 
-// identify refuses a file that belongs to something else, and records channels.
-func identify(tx *sql.Tx, cfg Config) error {
+// identify refuses a file that belongs to something else. It runs before any
+// upgrade, so later versions must keep the columns that it reads.
+func (s *Store) identify(cfg Config) error {
 	var instance, community string
 	var agentID int64
-	err := tx.QueryRow(`SELECT instance, community, agent_id FROM conch_agents_file`).
+	err := s.db.QueryRow(`SELECT instance, community, agent_id FROM conch_agents_file`).
 		Scan(&instance, &community, &agentID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return core.StateCorrupt
@@ -229,53 +244,65 @@ func identify(tx *sql.Tx, cfg Config) error {
 		// The name used to mean another channel. That is fine only if the
 		// other one is here too, under a new name: then it was renamed.
 		var old int64
-		err := tx.QueryRow(`SELECT id FROM conch_agents_channels WHERE name = ? AND id <> ?`, name, id).Scan(&old)
+		err := s.db.QueryRow(`SELECT id FROM conch_agents_channels WHERE name = ? AND id <> ?`, name, id).Scan(&old)
 		if err == nil && !current[old] {
 			return core.StateMismatch
 		} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
 	}
-	for name, id := range cfg.Channels {
-		if _, err := tx.Exec(`INSERT INTO conch_agents_channels (id, name) VALUES (?, ?)
-			ON CONFLICT (id) DO UPDATE SET name = excluded.name`, id, name); err != nil {
-			return err
-		}
-	}
 	return nil
 }
 
-// backUp copies the database to a new file beside it, and returns its path.
-func (s *Store) backUp() (string, error) {
+// filePath is the database's file. One without a file can't keep a claim.
+func (s *Store) filePath() (string, error) {
 	var path string
 	err := s.db.QueryRow(`SELECT file FROM pragma_database_list WHERE name = 'main'`).Scan(&path)
+	if err == nil && path == "" {
+		err = core.StateUnavailable
+	}
+	return path, s.reduce(err)
+}
+
+// backUp copies the database to a file beside it. The name depends only on the
+// old versions, so a program that keeps failing to upgrade doesn't fill the
+// disk. A whole copy is only ever replaced by another whole one.
+func (s *Store) backUp(have map[string]int) error {
+	path, err := s.filePath()
 	if err != nil {
-		return "", s.reduce(err)
+		return err
 	}
-	if path == "" {
-		return "", core.StateUnavailable // not in a file, so it can't be durable either
-	}
-	partial := path + ".backup.partial" // never mistaken for a whole one
+	partial := path + ".backup.partial"
 	if err := os.Remove(partial); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", core.StateUnavailable
+		return core.StateUnavailable
 	}
 	// SQLite would create it readable by others. It accepts an empty file.
 	f, err := os.OpenFile(partial, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
 	if err != nil {
-		return "", core.StateUnavailable
+		return core.StateUnavailable
 	}
 	defer func() { _ = f.Close() }()
 	if _, err := s.db.Exec(`VACUUM INTO ?`, partial); err != nil {
 		_ = os.Remove(partial)
-		return "", s.reduce(err)
+		return s.reduce(err)
 	}
 	atStep("backup written")
-	final := path + ".backup-" + time.Now().UTC().Format("20060102T150405.000000000Z")
-	if f.Sync() != nil || f.Close() != nil || os.Rename(partial, final) != nil || syncDir(filepath.Dir(path)) != nil {
-		return "", core.StateUnavailable
+	if f.Sync() != nil || f.Close() != nil ||
+		os.Rename(partial, path+backupSuffix(have)) != nil || syncDir(filepath.Dir(path)) != nil {
+		return core.StateUnavailable
 	}
 	atStep("backup kept")
-	return final, nil
+	return nil
+}
+
+// backupSuffix is short and safe in a file name, whatever the components are
+// called. It starts with the library's version, for people.
+func backupSuffix(have map[string]int) string {
+	h := fnv.New64a()
+	for _, name := range slices.Sorted(maps.Keys(have)) {
+		_, _ = fmt.Fprintf(h, "%q %d\n", name, have[name])
+	}
+	return fmt.Sprintf(".backup-v%d-%016x", have[library.Name], h.Sum64())
 }
 
 // syncDir makes a rename durable. Windows can't do this, and doesn't need it.

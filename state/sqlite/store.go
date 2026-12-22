@@ -22,6 +22,9 @@ func (s *Store) Cursor(sc core.Scope) (int64, bool, error) {
 	if err != nil {
 		return 0, false, s.reduce(err)
 	}
+	if id.Int64 < 0 {
+		return 0, false, core.StateCorrupt
+	}
 	return id.Int64, id.Valid, nil
 }
 
@@ -194,10 +197,18 @@ func durable(tx *sql.Tx) error {
 	if err := tx.QueryRow(`PRAGMA journal_mode`).Scan(&journal); err != nil {
 		return err
 	}
-	if synchronous < 2 || journal == "off" || journal == "memory" {
-		return core.StateUnavailable
+	const full, extra = 2, 3
+	switch journal {
+	case "wal", "truncate", "persist": // a commit ends with a sync of the journal
+		if synchronous >= full {
+			return nil
+		}
+	case "delete": // it ends with a deletion, which only extra makes durable
+		if synchronous >= extra {
+			return nil
+		}
 	}
-	return nil
+	return core.StateUnavailable
 }
 
 // withConn runs f on one connection.

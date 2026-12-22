@@ -99,12 +99,50 @@ func TestFailedUpgradeChangesNothing(t *testing.T) {
 		ddl(`CREATE TABLE app (x)`),
 		func(*sql.Tx) error { return errors.New("no") },
 	}}}
-	wantOpenError(t, path, cfg, core.StateUnavailable)
-	if b := backups(t, path); len(b) != 0 {
-		t.Errorf("left %v", b)
+	for range 3 { // a program that keeps restarting doesn't fill the disk
+		wantOpenError(t, path, cfg, core.StateUnavailable)
+	}
+	if b := backups(t, path); len(b) != 1 {
+		t.Errorf("backups: %v", b)
 	}
 	s = mustOpen(t, path, testConfig())
 	wantVersions(t, s, map[string]int{library.Name: 1})
 	claim(t, s, 5, false)
 	execSQL(t, s.DB(), `CREATE TABLE app (x)`) // fails if the first step's table were left
+}
+
+func TestStepThatHidesARollback(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.db")
+	mustClose(t, mustOpen(t, path, testConfig()))
+	cfg := testConfig()
+	cfg.Components = []Component{{Name: "app", Steps: []func(*sql.Tx) error{func(tx *sql.Tx) error {
+		_, _ = tx.Exec(`CREATE TABLE app (x UNIQUE)`)
+		_, _ = tx.Exec(`INSERT INTO app VALUES (1)`)
+		_, _ = tx.Exec(`INSERT OR ROLLBACK INTO app VALUES (1)`)
+		return nil
+	}}}}
+	wantOpenError(t, path, cfg, core.StateUnavailable)
+	wantVersions(t, mustOpen(t, path, testConfig()), map[string]int{library.Name: 1})
+}
+
+func TestTriggers(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.db")
+	cfg := testConfig()
+	cfg.Components = []Component{{Name: "app", Steps: []func(*sql.Tx) error{
+		ddl(`CREATE TABLE app (x)`),
+		ddl(`CREATE TRIGGER fine AFTER INSERT ON app BEGIN DELETE FROM app WHERE x < 0; END`),
+	}}}
+	s := mustOpen(t, path, cfg)
+	wantVersions(t, s, map[string]int{library.Name: 1, "app": 2})
+	mustClose(t, s)
+
+	const bad = `CREATE TRIGGER bad AFTER INSERT ON conch_agents_claims
+		BEGIN DELETE FROM conch_agents_claims WHERE event_id = NEW.event_id; END`
+	more := cfg
+	more.Components = []Component{{Name: "app", Steps: append(cfg.Components[0].Steps[:2:2], ddl(bad))}}
+	wantOpenError(t, path, more, core.StateCorrupt)
+	s = mustOpen(t, path, cfg)
+	execSQL(t, s.DB(), bad)
+	mustClose(t, s)
+	wantOpenError(t, path, cfg, core.StateCorrupt)
 }

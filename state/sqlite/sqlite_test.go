@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/njdaniel/conch-agents/core"
@@ -209,6 +210,7 @@ func TestSecondOpenInOneProcessIsRefused(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.db")
 	s := mustOpen(t, path, testConfig())
 	wantOpenError(t, path, testConfig(), core.StateLocked)
+	refuseSecondProcess(t, path) // the attempt didn't drop the lock
 	claim(t, s, 1, true)
 	mustClose(t, s)
 	mustOpen(t, path, testConfig())
@@ -248,14 +250,42 @@ func TestDamagedAndForeignFiles(t *testing.T) {
 	wantOpenError(t, foreign, testConfig(), core.StateMismatch)
 
 	for name, damage := range map[string]string{
-		"owner":   `DELETE FROM conch_agents_file`,
-		"version": `DELETE FROM conch_agents_components`,
+		"owner":                       `DELETE FROM conch_agents_file`,
+		"version":                     `DELETE FROM conch_agents_components`,
+		"negative version":            `UPDATE conch_agents_components SET version = -1`,
+		"negative version of another": `INSERT INTO conch_agents_components VALUES ('app', -1)`,
 	} {
 		path := filepath.Join(dir, name+".db")
 		s := mustOpen(t, path, testConfig())
 		execSQL(t, s.DB(), damage)
 		mustClose(t, s)
 		wantOpenError(t, path, testConfig(), core.StateCorrupt)
+	}
+
+	// A page of claims is lost. Nothing but the check at Open would notice.
+	path := filepath.Join(dir, "page.db")
+	s := mustOpen(t, path, testConfig())
+	claim(t, s, 1, true)
+	var page, size int64
+	if err := s.DB().QueryRow(`SELECT rootpage, page_size FROM sqlite_schema, pragma_page_size
+		WHERE name = 'conch_agents_claims'`).Scan(&page, &size); err != nil {
+		t.Fatal(err)
+	}
+	mustClose(t, s)
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clear(b[(page-1)*size : page*size])
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wantOpenError(t, path, testConfig(), core.StateCorrupt)
+
+	s = mustOpen(t, filepath.Join(dir, "cursor.db"), testConfig())
+	execSQL(t, s.DB(), `UPDATE conch_agents_channels SET cursor = -5`)
+	if id, ok, err := s.Cursor(general); id != 0 || ok || err != core.StateCorrupt {
+		t.Errorf("negative cursor: %d, %v, %v", id, ok, err)
 	}
 
 	wantOpenError(t, "", testConfig(), core.StateUnavailable)
@@ -453,18 +483,42 @@ func TestSuppliedDatabase(t *testing.T) {
 	}
 }
 
-func TestUndurableDatabaseIsRefused(t *testing.T) {
-	if _, err := New(appDB(t, filepath.Join(t.TempDir(), "app.db"), "NORMAL"), testConfig()); err != core.StateUnavailable {
-		t.Errorf("synchronous=NORMAL: %v", err)
-	}
-	memory, err := sql.Open("sqlite", ":memory:")
+func openDB(t *testing.T, dsn string) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = memory.Close() }()
-	memory.SetMaxOpenConns(1)
-	if _, err := New(memory, testConfig()); err != core.StateUnavailable {
-		t.Errorf("in memory: %v", err)
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
+func TestUndurableDatabaseIsRefused(t *testing.T) {
+	for query, durable := range map[string]bool{
+		"": false, // SQLite's defaults
+		"_pragma=journal_mode(DELETE)&_pragma=synchronous(FULL)":     false,
+		"_pragma=journal_mode(DELETE)&_pragma=synchronous(EXTRA)":    true,
+		"_pragma=journal_mode(TRUNCATE)&_pragma=synchronous(FULL)":   true,
+		"_pragma=journal_mode(TRUNCATE)&_pragma=synchronous(NORMAL)": false,
+		"_pragma=journal_mode(PERSIST)&_pragma=synchronous(FULL)":    true,
+		"_pragma=journal_mode(PERSIST)&_pragma=synchronous(NORMAL)":  false,
+		"_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)":        true,
+		"_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)":      false,
+		"_pragma=journal_mode(MEMORY)&_pragma=synchronous(EXTRA)":    false,
+		"_pragma=journal_mode(OFF)&_pragma=synchronous(EXTRA)":       false,
+	} {
+		_, err := New(openDB(t, filepath.Join(t.TempDir(), "app.db")+"?"+query), testConfig())
+		if durable && err != nil || !durable && err != core.StateUnavailable {
+			t.Errorf("%q: %v, durable %v", query, err, durable)
+		}
+	}
+	for _, dsn := range []string{"", "file:?x=1", ":memory:", "file::memory:?cache=shared", "file:/x?vfs=memdb"} {
+		db := openDB(t, dsn)
+		db.SetMaxOpenConns(1)
+		execSQL(t, db, `PRAGMA synchronous = EXTRA`)
+		if _, err := New(db, testConfig()); err != core.StateUnavailable {
+			t.Errorf("no file, %q: %v", dsn, err)
+		}
 	}
 
 	// A setting that changes later is noticed too.
@@ -480,6 +534,43 @@ func TestUndurableDatabaseIsRefused(t *testing.T) {
 	}
 }
 
+func TestFailedCommitIsNotAClaim(t *testing.T) {
+	dsn := filepath.Join(t.TempDir(), "app.db") + "?_pragma=busy_timeout(0)&_pragma=journal_mode(TRUNCATE)&_pragma=synchronous(EXTRA)"
+	db := openDB(t, dsn)
+	s, err := New(db, testConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.Query(`SELECT id FROM conch_agents_channels`) // a reader blocks only the commit
+	if err != nil || !rows.Next() {
+		t.Fatal(err)
+	}
+	if fresh, err := s.Claim(general, 1, 0); fresh || err != core.StateUnavailable {
+		t.Errorf("Claim = %v, %v", fresh, err)
+	}
+	if err := rows.Close(); err != nil {
+		t.Fatal(err)
+	}
+	claim(t, s, 1, true)
+}
+
+func TestWritesOfOneStoreDontCollide(t *testing.T) {
+	db := openDB(t, filepath.Join(t.TempDir(), "app.db")+"?_pragma=busy_timeout(0)&_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)")
+	s, err := New(db, testConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for id := range int64(50) {
+		wg.Go(func() {
+			if fresh, err := s.Claim(general, id+1, 0); !fresh || err != nil {
+				t.Errorf("Claim(%d) = %v, %v", id+1, fresh, err)
+			}
+		})
+	}
+	wg.Wait()
+}
+
 func TestOwnFileIsDurable(t *testing.T) {
 	s := mustOpen(t, filepath.Join(t.TempDir(), "state.db"), testConfig())
 	for pragma, want := range map[string]string{
@@ -490,4 +581,22 @@ func TestOwnFileIsDurable(t *testing.T) {
 			t.Errorf("%s = %s, %v; want %s", pragma, got, err, want)
 		}
 	}
+}
+
+func TestHardLinkIsRefused(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("not detected there")
+	}
+	path := filepath.Join(t.TempDir(), "state.db")
+	mustClose(t, mustOpen(t, path, testConfig()))
+	link := path + ".link"
+	if err := os.Link(path, link); err != nil {
+		t.Skip(err)
+	}
+	wantOpenError(t, path, testConfig(), core.StateUnavailable)
+	wantOpenError(t, link, testConfig(), core.StateUnavailable)
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	mustClose(t, mustOpen(t, path, testConfig()))
 }

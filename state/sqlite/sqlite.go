@@ -22,7 +22,7 @@ import (
 
 	"github.com/njdaniel/conch-agents/core"
 
-	_ "modernc.org/sqlite" // the "sqlite" driver
+	"modernc.org/sqlite"
 )
 
 // Config says whom the state belongs to. A file made for another server,
@@ -88,13 +88,19 @@ type Store struct {
 var _ core.State = (*Store)(nil)
 
 // Open opens or creates a file that only this Store may use. While it is open,
-// another process, or another Open in this one, gets core.StateLocked. The
-// operating system drops the lock if the process dies.
+// another process, or another Open in this one, gets core.StateLocked. If
+// two start at the same moment, both may get it. The operating system drops the
+// lock if the process dies.
 //
 // The lock is SQLite's own, held on the file for as long as it is open. It
 // needs a local disk: network file systems often don't lock properly. Nothing
 // else in this process may open the file, not even to copy it, because on Unix
 // closing any handle to a file drops the process's locks on it.
+//
+// SQLite keeps a journal beside the file and needs it after a crash. So the
+// file must have one name: on Unix, one with a second hard link is refused. To
+// use it in a container, mount its directory and not the single file. If you
+// move the file after a crash, move its journal too.
 //
 // On Unix the file is made readable only by its owner. On Windows it gets the
 // directory's permissions, so use a private directory.
@@ -117,11 +123,11 @@ func Open(path string, cfg Config) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", dsn(path))
+	connector, err := sqlite.NewConnector(dsn(path))
 	if err != nil {
 		return nil, core.StateUnavailable
 	}
-	// The lock belongs to the connection, so there is one and it stays open.
+	db := sql.OpenDB(&oneConn{Connector: connector})
 	db.SetMaxOpenConns(1)
 
 	s := newStore(db, cfg)
@@ -141,9 +147,11 @@ func Open(path string, cfg Config) (*Store, error) {
 // opens and closes it, limits who can read it, and must stop a second process
 // from using it: without that lock, two processes could both run one agent.
 //
-// Each connection needs PRAGMA synchronous to be FULL or EXTRA, and a journal
-// on disk. Otherwise a power cut could undo a claim, so writes are refused with
-// core.StateUnavailable. On macOS, also set PRAGMA fullfsync.
+// Claims must survive a power cut, so writes are refused with
+// core.StateUnavailable unless the connection has PRAGMA synchronous = EXTRA,
+// or FULL with a journal_mode of WAL, TRUNCATE or PERSIST. SQLite's defaults,
+// FULL and DELETE, aren't enough. A database without a file is refused. On
+// macOS, also set PRAGMA fullfsync.
 func New(db *sql.DB, cfg Config) (*Store, error) {
 	if err := cfg.validate(); err != nil {
 		return nil, err
@@ -153,6 +161,9 @@ func New(db *sql.DB, cfg Config) (*Store, error) {
 		return nil, err
 	}
 	s := newStore(db, cfg)
+	if _, err := s.filePath(); err != nil {
+		return nil, err
+	}
 	if err := s.setUp(cfg, components); err != nil {
 		return nil, err
 	}
@@ -167,9 +178,13 @@ func newStore(db *sql.DB, cfg Config) *Store {
 	return s
 }
 
-// DB is the database, for the application's own tables. With Open it has a
-// single connection: finish each query or transaction before calling the
-// Store, or both wait forever. Don't close it.
+// DB is the database, for the application's own tables. Don't close it.
+//
+// With Open it has a single connection, which holds the lock. Finish each query
+// or transaction before calling the Store, or both wait forever. Cancelling a
+// query is safe. Don't change the pool's limits or lifetimes: if the connection
+// is ever closed, the lock is gone, and every later call on the Store and this
+// database fails until the file is opened again.
 func (s *Store) DB() *sql.DB { return s.db }
 
 // Close releases a file opened with Open. After New it does nothing, because
@@ -183,12 +198,19 @@ func (s *Store) Close() error {
 	return s.reduce(s.db.Close())
 }
 
+// creating stops one Open from locking a new file that another Open is about
+// to close, which would drop the lock.
+var creating sync.Mutex
+
 // private makes sure that the file exists and only its owner can read it. It
 // never opens an existing file, because closing it would drop the lock of
 // another Store in this process.
 func private(path string) (os.FileInfo, error) {
+	creating.Lock()
+	defer creating.Unlock()
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
 	if err == nil {
+		atStep("file created")
 		err = f.Close()
 	} else if errors.Is(err, os.ErrExist) {
 		err = nil
@@ -197,7 +219,7 @@ func private(path string) (os.FileInfo, error) {
 		return nil, core.StateUnavailable
 	}
 	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() {
+	if err != nil || !info.Mode().IsRegular() || !oneName(info) {
 		return nil, core.StateUnavailable
 	}
 	if info.Mode().Perm()&0o077 != 0 && os.Chmod(path, 0o600) != nil {
@@ -234,13 +256,7 @@ func (s *Store) lock() error {
 		if _, err := c.ExecContext(ctx, `COMMIT`); err != nil {
 			return err
 		}
-		var mode, check string
-		if err := c.QueryRowContext(ctx, `PRAGMA locking_mode`).Scan(&mode); err != nil {
-			return err
-		}
-		if mode != "exclusive" {
-			return core.StateUnavailable
-		}
+		var check string
 		if err := c.QueryRowContext(ctx, `PRAGMA quick_check(1)`).Scan(&check); err != nil {
 			return err
 		}
