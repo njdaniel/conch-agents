@@ -99,6 +99,39 @@ func TestText(t *testing.T) {
 	}
 }
 
+func TestMarkup(t *testing.T) {
+	for _, tag := range []string{
+		"<think>", "</think>", "<think >", `<think type="a">`, "<Thinking>", "<thought>", "</thought>", "<reasoning>",
+		"<seed:think>", "</seed:think>", "<tool_call>", "</tool_calls>", "<function_call>",
+		"<_start_think>", "<_end_think>",
+		"<|channel>", "<channel|>", "<|channel|>", "<|START_THINKING|>", "<|END_THINKING|>", "<|begin_of_thought|>",
+		"<|python_tag|>", "<|START_ACTION|>", "<\uff5ctool\u2581calls\u2581begin\uff5c>",
+		"\u25c1think\u25b7", "\u25c1/think\u25b7", "[THINK]", "[/THINK]", "[TOOL_CALLS]",
+	} {
+		for _, text := range []string{tag + "secret", "secret" + tag + "hi", "Sure.\n" + tag + "\n", "`" + tag + " x`", "`" + tag, "`" + tag + "'", "`" + tag + "` and " + tag} {
+			if !hasMarkup(text) {
+				t.Errorf("missed %q", text)
+			}
+		}
+		for _, text := range []string{"The `" + tag + "` tag is special.", `Look for "` + tag + `".`} {
+			if hasMarkup(text) {
+				t.Errorf("refused %q", text)
+			}
+		}
+	}
+	if !hasMarkup("hello <think") {
+		t.Error("missed a tag that was cut off")
+	}
+	for _, text := range []string{
+		"I think <b>so</b>, on reasoning.", "a < think", "x <thoughtful> y", "<thinker>", "[think](https://example.com)", "[tool_calls]",
+		"f <| channel", "a <| b |> c", "<|x|>", "<reason>", "std::vector<action>", "Map<Channel, Tool>", "if a <tool || b> c",
+	} {
+		if hasMarkup(text) {
+			t.Errorf("refused %q", text)
+		}
+	}
+}
+
 func TestUsage(t *testing.T) {
 	for _, tc := range []struct {
 		in string
@@ -139,6 +172,9 @@ func TestCheckModel(t *testing.T) {
 		{"gpt-oss:120b-cloud", local, provider.NotLocal},
 		{"gpt-oss:Cloud", local, provider.NotLocal},
 		{"gpt-oss:cloud", 0, provider.NotLocal},
+		{"gpt-oss:x:cloud", local, provider.NotLocal},
+		{"host:5000/ns/my-cloud", local, nil}, // a port, not a tag
+		{"host:5000/ns/m:cloud", local, provider.NotLocal},
 		{"", local, provider.InvalidModel},
 		{"a b", local, provider.InvalidModel},
 		{"a\nb", local, provider.InvalidModel},

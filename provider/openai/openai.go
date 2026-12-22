@@ -21,7 +21,9 @@ type Config struct {
 	// Endpoint includes the version, such as "http://localhost:8000/v1".
 	Endpoint provider.Endpoint
 	Model    string
-	// Key is sent to Endpoint and nowhere else. The zero Secret sends none.
+	// Key is sent to Endpoint and nowhere else. The zero Secret sends none. If
+	// Endpoint is http, which only a local one can be, the key travels
+	// unencrypted, even to another machine on a private network.
 	Key     secret.Secret
 	Timeout time.Duration // for one whole call
 	// MaxCompletionTokens sends the output limit under its newer name, which

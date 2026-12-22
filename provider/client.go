@@ -52,7 +52,7 @@ func (c *Client) PostJSON(ctx context.Context, path string, header http.Header, 
 	h.Set("Content-Type", "application/json")
 	h.Set("Accept", "application/json")
 
-	res, err := c.http.Do(ctx, http.MethodPost, c.endpoint.url+path, h, body)
+	res, err := c.http.Do(withoutValues{ctx}, http.MethodPost, c.endpoint.url+path, h, body)
 	if err != nil {
 		return &core.ProviderError{Kind: failureKind(err)}
 	}
@@ -64,6 +64,12 @@ func (c *Client) PostJSON(ctx context.Context, path string, header http.Header, 
 	}
 	return nil
 }
+
+// withoutValues keeps a context's cancellation and deadline but hides its values.
+// An httptrace hook among them would be shown the key in the request's header.
+type withoutValues struct{ context.Context }
+
+func (withoutValues) Value(any) any { return nil }
 
 func failureKind(err error) core.ProviderErrorKind {
 	switch {

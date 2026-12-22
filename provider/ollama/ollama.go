@@ -49,11 +49,10 @@ func New(c Config) (*Provider, error) {
 		return nil, provider.InvalidModel
 	}
 	model := c.Model
-	// A local Ollama can hold cloud models under any name, and passes what it is
-	// sent on to ollama.com. This suffix makes it refuse them. Versions before
-	// 0.18 don't know the suffix and find no model at all.
-	if c.Endpoint.Hosting() != core.HostingHosted && !strings.HasSuffix(strings.ToLower(model), ":local") {
-		model += ":local"
+	if c.Endpoint.Hosting() != core.HostingHosted {
+		if model, err = localOnly(model); err != nil {
+			return nil, err
+		}
 	}
 	return &Provider{client, core.ProviderIdentity{
 		Adapter:  "ollama",
@@ -61,6 +60,30 @@ func New(c Config) (*Provider, error) {
 		Model:    c.Model,
 		Hosting:  c.Endpoint.Hosting(),
 	}, model, c.ContextTokens}, nil
+}
+
+// localOnly returns the name that makes a local Ollama refuse a cloud model. It
+// can hold those under any name, and passes what it is sent on to ollama.com.
+//
+// Versions that know the ":local" suffix refuse a cloud model that has it. Older
+// ones read it as part of the tag, so "m:local" could name a cloud model there.
+// With a tag before it, as in "m:latest:local", the name is invalid to them.
+func localOnly(name string) (string, error) {
+	const suffix = ":local"
+	if i := len(name) - len(suffix); i >= 0 && strings.EqualFold(name[i:], suffix) {
+		name = name[:i]
+	}
+	if err := wire.CheckModel(name, core.HostingLocal); err != nil {
+		return "", err
+	}
+	model, tag, tagged := strings.Cut(name[strings.LastIndex(name, "/")+1:], ":")
+	if !tagged {
+		name, tag = name+":latest", "latest"
+	}
+	if model == "" || tag == "" || strings.Contains(tag, ":") || strings.EqualFold(tag, "local") {
+		return "", provider.InvalidModel
+	}
+	return name + suffix, nil
 }
 
 func (p *Provider) Identity() core.ProviderIdentity { return p.identity }
@@ -98,9 +121,13 @@ func (p *Provider) Chat(ctx context.Context, r core.ChatRequest) (core.ChatRespo
 	if err != nil {
 		return core.ChatResponse{}, err
 	}
+	return read(answer, p.identity.Hosting)
+}
+
+func read(answer wire.Object, h core.Hosting) (core.ChatResponse, error) {
 	// The server says it had another one answer, against the declaration.
 	remote := answer["remote_host"] != nil || answer["remote_model"] != nil
-	if answer["done"] != true || (remote && p.identity.Hosting != core.HostingHosted) {
+	if answer["done"] != true || (remote && h != core.HostingHosted) {
 		return core.ChatResponse{}, wire.Fail(core.ProviderBadResponse)
 	}
 	stop, err := wire.Stop(answer["done_reason"])

@@ -15,6 +15,7 @@ import (
 
 	"github.com/njdaniel/conch-agents/core"
 	"github.com/njdaniel/conch-agents/provider"
+	"github.com/njdaniel/conch-agents/provider/internal/wire"
 	"github.com/njdaniel/conch-agents/provider/internal/wiretest"
 )
 
@@ -37,8 +38,8 @@ func TestRequest(t *testing.T) {
 		options     string
 	}{
 		{"llama3.1:8b", "llama3.1:8b:local", 0, `{"num_predict":50,"temperature":0.5}`},
-		{"m", "m:local", 8192, `{"num_predict":50,"temperature":0.5,"num_ctx":8192}`},
-		{"m:local", "m:local", 0, `{"num_predict":50,"temperature":0.5}`},
+		{"m", "m:latest:local", 8192, `{"num_predict":50,"temperature":0.5,"num_ctx":8192}`},
+		{"m:local", "m:latest:local", 0, `{"num_predict":50,"temperature":0.5}`},
 	} {
 		var path, auth, body string
 		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -102,7 +103,8 @@ func TestFailures(t *testing.T) {
 		bad("only reasoning", `"content":"hi",`, ``),
 		bad("reasoning in the text", `"hi"`, `"<think>SENTINEL</think>hi"`),
 		bad("tool call", `"content":"hi"`, `"content":"hi","tool_calls":[{"function":{"name":"SENTINEL"}}]`),
-		bad("answered elsewhere", `"model":"m"`, `"model":"m","remote_model":"SENTINEL","remote_host":"https://ollama.com:443"`),
+		bad("remote host", `"model":"m"`, `"model":"m","remote_host":"https://ollama.com:443"`),
+		bad("remote model", `"model":"m"`, `"model":"m","remote_model":"SENTINEL"`),
 	})
 }
 
@@ -126,6 +128,61 @@ func TestNewRefuses(t *testing.T) {
 		if p, err := New(c); err != tc.want || p != nil {
 			t.Errorf("%s: got %v", name, err)
 		}
+	}
+}
+
+func TestLocalOnly(t *testing.T) {
+	for in, want := range map[string]string{
+		"m":                       "m:latest:local",
+		"m:local":                 "m:latest:local",
+		"m:LOCAL":                 "m:latest:local",
+		"m:latest":                "m:latest:local",
+		"m:latest:local":          "m:latest:local",
+		"n:8b":                    "n:8b:local",
+		"n:8b:Local":              "n:8b:local",
+		"ns/m":                    "ns/m:latest:local",
+		"host:5000/ns/m":          "host:5000/ns/m:latest:local",
+		"host:5000/ns/m:8b:local": "host:5000/ns/m:8b:local",
+		"local":                   "local:latest:local",
+	} {
+		if got, err := localOnly(in); err != nil || got != want {
+			t.Errorf("%s: got %s, %v, want %s", in, got, err, want)
+		}
+	}
+	for in, want := range map[string]error{
+		"m:local:local": provider.InvalidModel, "m:a:b": provider.InvalidModel, "m:": provider.InvalidModel,
+		"m::local": provider.InvalidModel, ":local": provider.InvalidModel, ":8b": provider.InvalidModel, "ns/": provider.InvalidModel,
+		"m:cloud:local": provider.NotLocal, "m:8b-CLOUD:local": provider.NotLocal, "m:local:cloud": provider.NotLocal,
+	} {
+		if got, err := localOnly(in); err != want || got != "" {
+			t.Errorf("%s: got %q, %v, want %v", in, got, err, want)
+		}
+	}
+}
+
+// A hosted server is one that the operator opted in to, so its cloud models are
+// allowed and names are sent unchanged. Nothing is contacted here.
+func TestHosted(t *testing.T) {
+	const url = "https://models.example.com"
+	e, err := provider.NewEndpoint(url, core.HostingHosted, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"m", "m:local", "gpt-oss:120b-cloud"} {
+		p, err := New(Config{Endpoint: e, Model: name, Timeout: time.Second})
+		if err != nil || p.model != name || p.Identity().Hosting != core.HostingHosted {
+			t.Errorf("%s: got %+v, %v", name, p, err)
+		}
+	}
+	answer := wire.Object{
+		"done": true, "done_reason": "stop", "remote_host": "https://ollama.com:443", "remote_model": "m",
+		"message": wire.Object{"content": "hi"},
+	}
+	if out, err := read(answer, core.HostingHosted); err != nil || out.Text != "hi" {
+		t.Errorf("hosted: got %v", err)
+	}
+	if _, err := read(answer, 0); err == nil {
+		t.Error("an unknown hosting counted as hosted")
 	}
 }
 
@@ -185,7 +242,7 @@ func TestRealOllama(t *testing.T) {
 	if out, err := p.Chat(context.Background(), r); !errors.Is(err, core.ProviderRefused) {
 		t.Errorf("a prompt that doesn't fit: got %v, %v", out, err)
 	}
-	p.model = "conch-agents-no-such-model:local"
+	p.model = "conch-agents-no-such-model:latest:local"
 	if _, err := p.Chat(context.Background(), r); !errors.Is(err, core.ProviderRefused) {
 		t.Errorf("no such model: got %v", err)
 	}

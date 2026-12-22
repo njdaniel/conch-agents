@@ -41,9 +41,11 @@ const maxLen = 4096
 
 // Secret is a credential that prints as "[redacted]" in every form.
 type Secret struct {
-	// A pointer, because fmt can't call our methods on a value inside another
-	// type's unexported field, and would print a plain string there.
-	value *string
+	// A function, because printers can't call our methods on a Secret held in
+	// another type's unexported field, and look inside it instead. There fmt
+	// prints this function's address. It would print a plain string, and
+	// printers that follow pointers, such as go-spew, would print a *string.
+	value func() string
 }
 
 // Reveal returns the credential, for the header that needs it and nothing else.
@@ -52,7 +54,7 @@ func (s Secret) Reveal() string {
 	if s.value == nil {
 		return ""
 	}
-	return *s.value
+	return s.value()
 }
 
 func (Secret) Format(f fmt.State, _ rune)   { _, _ = io.WriteString(f, redacted) }
@@ -114,5 +116,5 @@ func parse(v string) (Secret, error) {
 			return Secret{}, Malformed
 		}
 	}
-	return Secret{&v}, nil
+	return Secret{func() string { return v }}, nil
 }

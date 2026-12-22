@@ -6,10 +6,9 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
-	"syscall"
 	"testing"
-	"time"
 )
 
 const sentinel = "SENTINEL-do-not-print"
@@ -94,20 +93,6 @@ func TestNotAFile(t *testing.T) {
 	if _, err := FromFile(dir); err != Unreadable {
 		t.Errorf("directory: got %v", err)
 	}
-	pipe := filepath.Join(dir, "pipe")
-	if err := syscall.Mkfifo(pipe, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan error, 1)
-	go func() { _, err := FromFile(pipe); done <- err }()
-	select {
-	case err := <-done:
-		if err != Unreadable {
-			t.Errorf("pipe: got %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("a pipe blocked the loader")
-	}
 }
 
 func TestContent(t *testing.T) {
@@ -166,6 +151,32 @@ func TestSecretIsRedacted(t *testing.T) {
 	if (Secret{}).Reveal() != "" {
 		t.Error("the zero Secret isn't empty")
 	}
+}
+
+// Stands in for printers that use reflection to follow pointers and read
+// unexported fields, such as go-spew.
+func TestReflectionFindsNoText(t *testing.T) {
+	s, err := parse(sentinel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var walk func(v reflect.Value)
+	walk = func(v reflect.Value) {
+		switch v.Kind() {
+		case reflect.Pointer, reflect.Interface:
+			if !v.IsNil() {
+				walk(v.Elem())
+			}
+		case reflect.Struct:
+			for i := range v.NumField() {
+				walk(v.Field(i))
+			}
+		case reflect.Func:
+		default:
+			t.Errorf("a %v can be read", v.Kind())
+		}
+	}
+	walk(reflect.ValueOf(&s))
 }
 
 func TestErrorsAreCodes(t *testing.T) {

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -34,8 +35,9 @@ func CheckModel(name string, h core.Hosting) error {
 		return provider.InvalidModel
 	}
 	if h != core.HostingHosted {
-		tag := strings.ToLower(name[strings.LastIndex(name, ":")+1:])
-		if strings.Contains(name, ":") && (tag == "cloud" || strings.HasSuffix(tag, "-cloud")) {
+		_, tag, _ := strings.Cut(name[strings.LastIndex(name, "/")+1:], ":")
+		tag = strings.ToLower(tag)
+		if tag == "cloud" || strings.HasSuffix(tag, ":cloud") || strings.HasSuffix(tag, "-cloud") {
 			return provider.NotLocal
 		}
 	}
@@ -92,8 +94,9 @@ func Post(ctx context.Context, c *provider.Client, path string, header http.Head
 }
 
 // parse is stricter than encoding/json, which takes the last of two equal keys,
-// ignores the case of keys and repairs invalid UTF-8. Two readers of such an
-// answer could disagree about what it says.
+// ignores the case of keys and replaces invalid UTF-8 bytes. Two readers of such
+// an answer could disagree about what it says. An escape for half a character,
+// such as "\ud800", is valid JSON and is read as U+FFFD.
 func parse(raw []byte) (Object, bool) {
 	if !utf8.Valid(raw) {
 		return nil, false
@@ -152,13 +155,43 @@ func value(d *json.Decoder, depth int) (any, bool) {
 	return list, true
 }
 
-// reasoning marks text in which a server left the model's private reasoning
-// instead of separating it.
-var reasoning = []string{"<think>", "</think>", "<thinking>", "</thinking>", "[think]", "[/think]", "<|channel|>"}
+// markup finds the tags with which models mark private reasoning and tool calls.
+// A server that knows its model removes them. In their place it would be the
+// reasoning itself that gets posted. The forms are:
+//
+//   - <think>, </thinking>, <think type="a">, <seed:think>, <tool_call>
+//   - <_start_think>
+//   - <|channel>, <channel|>, <|START_THINKING|>, and DeepSeek's wide bars
+//   - ◁think▷
+//   - [THINK], [TOOL_CALLS], only in capitals because [think] can be a link
+var markup = regexp.MustCompile(`(?i)` + strings.Join([]string{
+	`</?(?:[a-z]+:)?(?:think|thinking|thought|thoughts|reasoning|tool_calls?|function_calls?)(?:[\s/][^<>]*)?(?:>|$)`,
+	`</?_(?:start|end)_think(?:ing)?>`,
+	`<[|\x{ff5c}]` + controlName + `[|\x{ff5c}]?>`,
+	`<` + controlName + `[|\x{ff5c}]>`,
+	`\x{25c1}/?think(?:ing)?\x{25b7}`,
+	`(?-i:\[/?(?:THINK|TOOL_CALLS?)\])`,
+}, "|"))
+
+const controlName = `[\w\x{2581}]*(?:channel|think|thought|reasoning|tool|action|python_tag)[\w\x{2581}]*`
+
+// hasMarkup allows a tag only directly between two backticks or quotes, which is
+// how people write about one. A tag in plain prose or a code block is refused
+// too: it can't be told from a real one, and losing an answer is better than
+// posting what the model meant to keep to itself.
+func hasMarkup(text string) bool {
+	for _, at := range markup.FindAllStringIndex(text, -1) {
+		quoted := at[0] > 0 && at[1] < len(text) && text[at[0]-1] == text[at[1]] && strings.IndexByte("`\"'", text[at[1]]) >= 0
+		if !quoted {
+			return true
+		}
+	}
+	return false
+}
 
 // Text returns a message's text. It fails if there is none, if the message asks
-// for a tool, since none was offered, or if the text shows the model's
-// reasoning. Separate reasoning fields are never read.
+// for a tool, since none was offered, or if the text holds unseparated reasoning
+// or tool calls. Separate reasoning fields are never read.
 func Text(message Object) (string, error) {
 	text, ok := message["content"].(string)
 	if role := message["role"]; !ok || strings.TrimSpace(text) == "" || (role != nil && role != "assistant") {
@@ -168,11 +201,8 @@ func Text(message Object) (string, error) {
 		len(calls) > 0 || (!ok && message["tool_calls"] != nil) {
 		return "", Fail(core.ProviderBadResponse)
 	}
-	lower := strings.ToLower(text)
-	for _, mark := range reasoning {
-		if strings.Contains(lower, mark) {
-			return "", Fail(core.ProviderBadResponse)
-		}
+	if hasMarkup(text) {
+		return "", Fail(core.ProviderBadResponse)
 	}
 	return text, nil
 }
@@ -189,8 +219,9 @@ func Stop(reason any) (core.StopReason, error) {
 	return 0, Fail(core.ProviderBadResponse)
 }
 
-// Usage returns nil, meaning unknown, unless both values are whole, positive and
-// plausible. Zero counts as unknown, because servers write it, or leave the
+// Usage returns nil, meaning unknown, unless both values are whole numbers from
+// 1 to 2147483647. It doesn't compare them with the text or the output limit, so
+// a server that ignores the limit, or counts wrongly, isn't noticed here. Zero counts as unknown, because servers write it, or leave the
 // field out, when they don't know. No real answer took zero tokens.
 func Usage(input, output any) *core.Usage { return provider.Usage(count(input), count(output)) }
 

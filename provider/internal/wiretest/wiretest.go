@@ -184,6 +184,11 @@ func Cancel(t *testing.T, mk Maker) {
 	if !errors.Is(err, core.ProviderUnavailable) || ctx.Err() == nil {
 		t.Errorf("got %v", err)
 	}
+	past, cancelPast := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancelPast()
+	if _, err := mk(t, Endpoint(t, s.URL), 30*time.Second).Chat(past, Request()); !errors.Is(err, core.ProviderTimeout) {
+		t.Errorf("a deadline in the past: got %v", err)
+	}
 	select {
 	case <-left:
 	case <-time.After(10 * time.Second):

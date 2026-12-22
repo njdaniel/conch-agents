@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"strings"
 	"testing"
 	"time"
@@ -139,6 +140,18 @@ func TestRedirectKeepsTheKey(t *testing.T) {
 	defer s.Close()
 	if _, err := mk(t, wiretest.Endpoint(t, s.URL), 10*time.Second).Chat(context.Background(), wiretest.Request()); err == nil {
 		t.Error("no error")
+	}
+}
+
+// Anything in the caller's context that watches HTTP calls would see the key.
+func TestTraceCannotSeeTheKey(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, good) }))
+	defer s.Close()
+	ctx := httptrace.WithClientTrace(context.Background(), &httptrace.ClientTrace{
+		WroteHeaderField: func(string, []string) { t.Error("a hook saw the headers") },
+	})
+	if _, err := mk(t, wiretest.Endpoint(t, s.URL), 10*time.Second).Chat(ctx, wiretest.Request()); err != nil {
+		t.Error(err)
 	}
 }
 
