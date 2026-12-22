@@ -175,14 +175,19 @@ var markup = regexp.MustCompile(`(?i)` + strings.Join([]string{
 
 const controlName = `[\w\x{2581}]*(?:channel|think|thought|reasoning|tool|action|python_tag)[\w\x{2581}]*`
 
-// hasMarkup allows a tag only directly between two backticks or quotes, which is
-// how people write about one. A tag in plain prose or a code block is refused
-// too: it can't be told from a real one, and losing an answer is better than
-// posting what the model meant to keep to itself.
+// opening matches the plainest opening tags, such as <think>.
+var opening = regexp.MustCompile(`(?i)^<[a-z][a-z:_]*>$`)
+
+// hasMarkup allows only a plain opening tag directly between two backticks or
+// quotes, which is how people write about one. A closing tag is never allowed:
+// some servers leave out the opening one, so everything before it may be
+// reasoning, whatever surrounds it. A tag in plain prose or a code block is
+// refused too: it can't be told from a real one, and losing an answer is better
+// than posting what the model meant to keep to itself.
 func hasMarkup(text string) bool {
 	for _, at := range markup.FindAllStringIndex(text, -1) {
 		quoted := at[0] > 0 && at[1] < len(text) && text[at[0]-1] == text[at[1]] && strings.IndexByte("`\"'", text[at[1]]) >= 0
-		if !quoted {
+		if !quoted || !opening.MatchString(text[at[0]:at[1]]) {
 			return true
 		}
 	}

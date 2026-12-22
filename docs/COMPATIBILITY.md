@@ -37,7 +37,7 @@ To repeat the Ollama test, run `CONCH_AGENTS_OLLAMA_MODEL=llama3.1:8b go test -c
 
 - **Ollama can forward to its cloud.** On an endpoint declared local, a model whose tag is `cloud` or ends in `-cloud` is refused. A cloud model can also have another name, so the adapter sends a full tag followed by `:local`, such as `m:latest:local`. Ollama 0.32.0 then finds an ordinary local `m`, and by its source refuses a cloud model. Ollama 0.17.7 doesn't know the suffix and refuses every such name as invalid, so the adapter can't be used with it on a local endpoint. In the source, the suffix first appears between 0.17.7 and 0.18.0. The `openai` adapter can check only the name, so don't use it for Ollama.
 - **Prompts that are too long.** The `ollama` adapter turns off Ollama's silent shortening, so such a prompt fails as `refused`. With other servers this depends on the server.
-- **Reasoning.** Separate reasoning fields are ignored. A reply with a known reasoning or tool-call tag in its text, such as `<think>` or `<tool_call>`, fails as `bad_response`: set the server to separate them. A tag directly between backticks or quotes is allowed, so that a reply can write about one, but not elsewhere in prose or in a code block. Reasoning without a known tag can't be recognised.
+- **Reasoning.** Separate reasoning fields are ignored. A reply with a known reasoning or tool-call tag in its text, such as `<think>` or `<tool_call>`, fails as `bad_response`: set the server to separate them. A plain opening tag directly between backticks or quotes is allowed, so that a reply can write about one. A closing tag, or any tag elsewhere in prose or in a code block, is not. Reasoning without a known tag can't be recognised.
 
 ## How Conch changes are caught
 

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 
@@ -113,9 +114,11 @@ func TestMarkup(t *testing.T) {
 				t.Errorf("missed %q", text)
 			}
 		}
-		for _, text := range []string{"The `" + tag + "` tag is special.", `Look for "` + tag + `".`} {
-			if hasMarkup(text) {
-				t.Errorf("refused %q", text)
+		// Only a plain opening tag may be written about.
+		plain := slices.Contains([]string{"<think>", "<Thinking>", "<thought>", "<reasoning>", "<seed:think>", "<tool_call>", "<function_call>"}, tag)
+		for _, text := range []string{"The `" + tag + "` tag is special.", `I'll say "yes"` + tag + `"Yes" it is.`} {
+			if hasMarkup(text) == plain {
+				t.Errorf("%q: refused is %v", text, !plain)
 			}
 		}
 	}
