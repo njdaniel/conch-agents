@@ -47,7 +47,9 @@ The library doesn't send `in_reply_to` or `bot_revision`, and doesn't support a 
 
 ## Upgrade and rollback
 
-- The library's own state file has a schema version. Upgrades are applied forward, after a backup copy is made.
-- Older code refuses a newer state file instead of guessing.
+- The state database has a schema version for each component: one for the library, and one for each set of tables that an application adds. They change separately, in the `conch_agents_components` table.
+- Upgrades are applied forward, all in one transaction. A copy named `<file>.backup-v<library's version>-<code>` is made first, readable only by its owner. The code stands for the versions of all components, so another attempt at the same upgrade replaces the copy instead of adding one. If an upgrade fails, the database is unchanged and the copy stays. The library never deletes it: do so once you no longer need to go back.
+- Older code refuses a newer state file instead of guessing. It also refuses a file with a component that it doesn't know.
+- To go back, stop the agent, delete any `-journal` or `-wal` file beside the database, put the copy in its place and start the older version. The copy doesn't have the claims made since the upgrade, so the next point applies.
 - Restoring an old state file can repeat replies to recent messages. Wait longer than the trigger age limit before restarting, or start from the newest message.
 - RPG stays on its Python version until its Go rewrite (M3) is proven. The rewrite must open an existing campaign database, and going back to Python must be tested with a real configuration, including a hosted one.
