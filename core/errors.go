@@ -61,8 +61,10 @@ func (k ProviderErrorKind) Error() string  { return "provider: " + k.String() }
 
 // ProviderError is what a Provider returns when a call fails.
 type ProviderError struct {
-	Kind       ProviderErrorKind
-	RetryAfter time.Duration // zero if the provider gave none
+	Kind ProviderErrorKind
+	// RetryAfter is zero if the provider gave none. It comes from outside, so a
+	// caller must limit it: it may be negative or huge.
+	RetryAfter time.Duration
 }
 
 func (e *ProviderError) Error() string { return e.Kind.Error() }
@@ -100,8 +102,10 @@ func (k TransportErrorKind) Error() string  { return "transport: " + k.String() 
 
 // TransportError is what a Transport returns when a call fails.
 type TransportError struct {
-	Kind       TransportErrorKind
-	RetryAfter time.Duration // zero if Conch gave none
+	Kind TransportErrorKind
+	// RetryAfter is zero if Conch gave none. A caller must limit it, as with
+	// ProviderError.
+	RetryAfter time.Duration
 }
 
 func (e *TransportError) Error() string { return e.Kind.Error() }
