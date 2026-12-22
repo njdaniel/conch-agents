@@ -183,7 +183,7 @@ sequenceDiagram
 
 ## 5. Interfaces
 
-These are sketches to show size and ownership. M1 settles names and details.
+The code is in [core/types.go](../core/types.go) and [core/errors.go](../core/errors.go), whose comments are the reference. These are the parts other packages implement:
 
 ```go
 package core
@@ -192,24 +192,7 @@ type Scope struct {
 	Instance  string // normalized server origin
 	Community string // "default" until Conch serves more than one
 	ChannelID int64  // never the channel name, which can change
-	Audience  string // "channel", or a canonical key for a whisper or net
-}
-
-type Principal struct {
-	ID           int64
-	Kind         Kind // KindHuman or KindAgent; the zero value is invalid
-	Name         string
-	Guest        bool
-	HistoryAfter *int64 // nil on a guest means "sees nothing"
-}
-
-type Event struct {
-	ID           int64
-	Scope        Scope
-	Author       Principal // from Conch, never from message text
-	CreatedAt    time.Time
-	Text         string // untrusted
-	ThreadRootID int64
+	Audience  Audience // "channel", "net:<id>" or "whisper:<sorted ids>"
 }
 
 type Transport interface {
@@ -248,9 +231,12 @@ Design notes:
 - **`ResetCursor` also forgets claims past the new position**, as RPG's does, because those message ids may be reused after a restore.
 - **Conch addresses channels by name**, but ids are what stay true. The transport resolves names through `GET /v1/channels`, and stops handling a channel if a message or a fresh lookup shows a different id.
 - **`Transport.reply` takes the event being answered**, not a channel. A reply always goes to the trigger's thread and audience. Posting without a trigger is deliberately missing until M4.
-- **Errors come from closed sets** and never carry tokens, prompts or message text. Provider errors keep the six kinds that ADR-023 and RPG share: `timeout`, `rate_limited`, `auth`, `refused`, `bad_response`, `unavailable`.
+- **Missing information is never permission.** The zero value of every kind is invalid. An unknown model location counts as hosted. A guest whose history bound is missing or zero sees nothing (`Principal.CanSee`).
+- **`Scope.Key()` is the only form used in storage.** It escapes names, so two scopes can't share a key. A malformed scope has no key.
+- **Names and text stay out of logs by default.** Types that hold them print only ids and sizes, and leave the text out of JSON.
+- **Errors come from closed sets** and never carry tokens, prompts or message text. They have no field that could. Provider errors keep the six kinds that ADR-023 and RPG share: `timeout`, `rate_limited`, `auth`, `refused`, `bad_response`, `unavailable`.
 - **Cancellation** uses the `context.Context`, triggered by shutdown, a deadline, or a Conch `cancel` intervention once B5 lands. A model call already sent can't be recalled; its output is discarded.
-- **Whispers and nets are ignored by default**, as RPG does today. An application that opts in gets context partitioned by audience and replies in kind.
+- **Whispers and nets are ignored by default**, as RPG does today. An application that opts in replies in kind. A whisper's context is the same whisper group. A net's context is empty, because Conch fixes a net message's readers when it is posted and doesn't say who they were, so a later member could otherwise be shown older messages.
 - **Unknown fields are tolerated** and missing required ones are errors, because Conch adds fields over time.
 
 ## 6. What goes where
