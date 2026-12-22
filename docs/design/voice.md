@@ -86,7 +86,7 @@ flowchart LR
       C[conchd: tokens, consent, roster]
       L[LiveKit]
     end
-    subgraph Agent process, Go
+    subgraph AGENT["Agent process, Go"]
       M[Media: one decoder per person]
       T[Turn controller: rules, no I/O]
       R[Runner: claim, limits, context, model, clean]

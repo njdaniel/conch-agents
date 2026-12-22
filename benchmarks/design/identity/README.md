@@ -28,7 +28,7 @@ GOTOOLCHAIN=local GOMAXPROCS=2 go test -v -bench . .
 goos: linux
 goarch: amd64
 pkg: identityproto
-cpu: AMD Ryzen 7 7700X 8-Core Processor             
+cpu: AMD Ryzen 7 7700X 8-Core Processor
 BenchmarkParse
 BenchmarkParse-2    	   20544	     56681 ns/op	   18362 B/op	     535 allocs/op
 BenchmarkRender

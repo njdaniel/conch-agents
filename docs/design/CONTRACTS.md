@@ -53,11 +53,12 @@
 | Approval requested, but no id received | Action `cancelled`, Work `failed` |
 | Every Action `succeeded` | Work becomes `done`, reason `interrupted`. Never run again |
 | Some succeeded, others failed or were cancelled | Work becomes `failed`. Never run again, and the notice says which finished |
+| An Action was `denied` or `expired` | Work `failed`. Never run again |
 | No side effect | The table above |
 
 The M1 claim becomes `replied` if a reply was posted, and `failed` otherwise. Each interrupted Work may post one short notice written by code, as its own Action.
 
-**Deadlines.** A Work's `deadline` limits running and waiting for children. While it waits for approval, only the Action's `expires_at` applies. Once approved, the stored action gets its own short time limit. The Grant must last at least as long as the approval.
+**Deadlines.** The clock starts when Work starts running, and again for attempt 2. While queued, a message is limited by the trigger age limit, and a task's Work by its grace period. A Work's `deadline` limits running and waiting for children. While it waits for approval, only the Action's `expires_at` applies. Once approved, the stored action gets its own short time limit. The Grant must last at least as long as the approval.
 
 ## 4. Authority
 
@@ -72,20 +73,29 @@ effective = Conch's grant ∩ operator config (with its highest tier) ∩ Grant 
 - A Grant also lists the most children it may create. It only shrinks.
 - **Roles and voices that share a principal are not a security boundary.** A role may hold *fewer* rights than its application, or use a cheaper model the application already allows. Anything that needs more rights, or must be walled off from the others, needs its own principal and process.
 
-**Where content may be sent.** A Grant lists allowed model destinations, and so does each memory, transcript and delegated result. A provider call is allowed only for a destination in the Grant **and** in every piece it includes. Other pieces are left out before the prompt is built. Reading a restricted piece restricts whatever is made from it. Recent channel messages stay under the operator's opt-in alone, as [SECURITY §6](../SECURITY.md#6-hosted-models-and-consent) says today.
+**Where content may be sent.** A Grant lists allowed model destinations, and so does each memory, transcript and delegated result. A provider call is allowed only for a destination in the Grant **and** in every piece it includes. Other pieces are left out before the prompt is built. Reading a restricted piece restricts whatever is made from it. Recent messages from people stay under the operator's opt-in alone, as [SECURITY §6](../SECURITY.md#6-hosted-models-and-consent) says today. **The agent's own posts keep the limits of the Work that made them:** Work stores its final list of destinations, and own posts that this model may not receive are left out. If that Work row has expired, the post counts as local only. A person quoting the answer remains a residual risk. A record about someone else needs that person's acceptance as well as its author's.
 
-**Commands that create, widen, resume or delete** count only as a **thread reply to the agent's own proposal**, naming the id and revision shown there, from the same person, who isn't a guest. (A guest may confirm one thing: forgetting their own data.) A webhook can post under a person's id and nothing marks it, but today it can't post in a thread. A live test pins that behaviour. Commands that only reduce, such as `stop`, `pause` and `memory off`, work anywhere.
+**Commands that create, widen, resume or delete** count only as a **thread reply to the agent's own proposal**, naming the id and revision shown there, from the same person, who isn't a guest. (A guest may confirm one thing: forgetting their own data. The proposal shows a guest only the number of records. The one case where *another* person confirms is a shared note, in the table below.) A webhook can post under a person's id and nothing marks it, but today it can't post in a thread. A live test pins that behaviour. Commands that only reduce, such as `stop`, `pause` and `memory off`, work anywhere.
 
 A record's owner is its author or the person it is about.
 
-| Command | Task or record owner | Operator | Other member | Guest | Agent, webhook text, speech |
+**"Here" means this exact Scope.** Commands list and act only on what belongs to the Scope they were written in, and the answer stays there. The operator, and an owner in their own private channel, may reach their other Scopes by id.
+
+**A webhook that posts as a person can't be told apart from them outside a thread.** So outside a thread it can use only the reducing commands, and `remember` as a candidate.
+
+| Command | Task or record owner | Operator | Other member | Guest | Agent, speech, or a webhook under its own agent principal |
 |---|---|---|---|---|---|
 | `stop`, `pause` | Yes | Yes | Yes, for work that posts in this channel | Own request only | Never |
 | See tasks and history here | Yes | Yes | Yes | No | Never |
 | Create, `confirm`, `change`, `resume`, `run`, `delete` a task | Yes, in the thread | Pause and stop only | No | No | Never |
 | `memory on`, `memory allow`, `forget` | Yes, in the thread | May delete | No | `forget` own only, in the thread | Never |
 | `memory off` | Yes | Yes | – | Yes | Never |
-| `remember` | Yes | – | Yes | No | Speech: a candidate only |
+| `remember` | Active at once in the agent's thread. Elsewhere a candidate, confirmed in the thread | – | The same | No | Speech: a candidate only |
+| `confirm` someone else's shared note | Never its author | – | Yes, only in the thread that shows that note's exact text | No | Never |
+| `fix` | Yes, in the thread | – | No | No | Never |
+| `memory deny` | Yes, anywhere | – | – | Yes | Never |
+| `style` | – | – | Any non-guest, for themselves | No | Never |
+| `export` | Yes, only to their private channel | – | No | No | Never |
 | See memory here | Yes | Yes | Yes, within their history bound | No | Never |
 
 ### Approvals
@@ -106,7 +116,7 @@ Every Origin takes the same path: claim, limits, bounded context, model, clean, 
   - *Waiting for approval:* code runs the stored arguments. No model is asked again.
   - *Waiting for children:* a registered code step rechecks authority, validates the results, and may make one new model call that has no tools and can't delegate.
 - **Fixed stop commands are recognised when read, before the lane,** so a slow model call can't delay them.
-- **One model gate per process.** Voice goes first, then messages and their children, then background Work, which has its own lane. Voice may cancel a background call. Two applications on one GPU can't see each other's queue, so this order doesn't hold between them.
+- **One model gate per process.** Voice goes first, then messages and their children, then background Work, which has its own lane. Voice may cancel a background call. The cancelled call is charged and run once more in the same Work, and isn't interrupted a second time. Two applications on one GPU can't see each other's queue, so this order doesn't hold between them.
 - **A watch isn't housekeeping.** Before each poll, code checks the task's state, its Grant chain, operator config and its owner's membership. A poll counts as a tool read.
 - **Housekeeping** such as expiry runs from the timer in code, without Work. It reads ids, times and states of our own records and their source messages. It never sends anything to a model or an outside service.
 - **Cancellation** is a `context.Context` that children inherit. The trigger message is read again before acting, because polling doesn't show removals.
@@ -133,7 +143,7 @@ One SQLite file per application process holds claims, Work, schedules, budgets a
 - **Reply text isn't stored.** A post keeps its digest and destination. Full arguments are kept only for an Action waiting for approval, and erased when it ends.
 - Once content is stored (reminder text, waiting arguments, memory), the file uses SQLite's `secure_delete` and FTS5's `secure-delete`, and backups expire after 14 days.
 - **Deleting a memory follows it.** Work, Actions and tasks record the memory ids they used. Deleting one cancels unfinished Work and Actions that used it, and flags the task. Approval text already sent to Conch or ntfy can't be recalled, and the answer says so.
-- **Restoring a backup** pauses every task, revokes every Grant that isn't from operator config, turns memory consent off, applies the list of deleted memories, cancels unfinished Work, and counts today's budget as spent. A generation number kept in a separate file detects most undeclared restores, and the agent then waits for the operator. Copying back both files defeats it.
+- **Restoring a backup** pauses every task, revokes every Grant that isn't from operator config, turns memory consent off, removes every accepted destination except local models, applies the list of deleted memory **and task** ids before anything runs, cancels unfinished Work, and counts today's budget as spent. A generation number kept in a separate file detects most undeclared restores, and the agent then waits for the operator. Copying back both files defeats it.
 - Record ids are never reused.
 
 ## 7. Audience
