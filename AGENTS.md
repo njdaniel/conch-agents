@@ -2,7 +2,7 @@
 
 Conch Agents is a planned library for building AI agents that take part in Conch. Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/SECURITY.md](docs/SECURITY.md) before changing anything.
 
-**Current phase: between Milestones 0 and 1.** The owner decisions in [docs/DECISIONS.md](docs/DECISIONS.md) are accepted, and the library will be written in **Go**. Don't add library code, package metadata, CI or a license until the owner starts Milestone 1. A filed issue isn't permission to start it.
+**Current phase: Milestone 1**, started by the owner on 2026-12-22. The decisions in [docs/DECISIONS.md](docs/DECISIONS.md) are accepted, and the library is written in **Go**. Work on issues #10 to #19 in the order their "blocked by" links allow. Later milestones need the owner to start them; a filed issue isn't permission.
 
 ## Golden rules
 
@@ -24,6 +24,16 @@ Conch Agents is a planned library for building AI agents that take part in Conch
 - A new outbound destination, or any new kind of stored data
 - Tools, approvals, scheduling, proactive posts, shared memory, multi-agent or voice
 - Releases, and merging to the default branch
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `make check` | Everything CI requires: formatting, vet, import rules, staticcheck, govulncheck, tests with the race detector. Needs network for govulncheck |
+| `make test` | Tests only, with no network |
+| `make test-conch` | Downloads Conch at the commit in `CONCH_COMMIT` to `.conch/` and runs its fixture tests too |
+
+To read a fixture in a test, use `internal/conchsrc`. Development tools live in `tools/go.mod`, never in the main `go.mod`. If govulncheck reports the Go standard library, raise the `toolchain` line in both files.
 
 ## Workflow
 

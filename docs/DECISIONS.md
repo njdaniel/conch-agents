@@ -58,7 +58,7 @@ The benchmark report recommended Python, only because RPG could have used the li
 - AGPL would discourage independent agents and wouldn't suit RPG.
 - **Go makes one mistake easier:** importing Conch's `pkg/schema` would compile and work, but would bring in AGPL terms. The library defines its own types, and CI rejects any import from the Conch module. Conch's copyright holders could choose to relicense that one package, which would remove the duplication. That is a decision for Conch.
 
-The license file is added with the first code (A1). Until then the repository has no license and others can't legally reuse it. This is engineering advice, not legal advice.
+The license is in [LICENSE](../LICENSE). This is engineering advice, not legal advice.
 
 ### OD-4 Boundary with `conch-bots`
 

@@ -2,7 +2,7 @@
 
 A planned library for building AI agents that take part in [Conch](https://github.com/njdaniel/conch), the self-hosted chat and voice platform.
 
-**Status: design.** Nothing is built or released. It will be written in Go. The architecture was approved on 2026-12-22, and the code examples in the documents are sketches.
+**Status: early development.** Nothing is usable or released yet. It is written in Go. The architecture was approved on 2026-12-22, and the code examples in the documents are sketches.
 
 ## What it is for
 
@@ -46,4 +46,4 @@ Conch stays in charge of identity, permissions and delivery, and works fully wit
 
 ## License
 
-MIT ([OD-3](docs/DECISIONS.md#od-3-license-mit)). The license file is added with the first code. Until then, no permission to reuse is granted.
+MIT ([OD-3](docs/DECISIONS.md#od-3-license-mit)). See [LICENSE](LICENSE).
