@@ -231,12 +231,12 @@ Design notes:
 - **`ResetCursor` also forgets claims past the new position**, as RPG's does, because those message ids may be reused after a restore.
 - **Conch addresses channels by name**, but ids are what stay true. The transport resolves names through `GET /v1/channels`, and stops handling a channel if a message or a fresh lookup shows a different id.
 - **`Transport.reply` takes the event being answered**, not a channel. A reply always goes to the trigger's thread and audience. Posting without a trigger is deliberately missing until M4.
-- **Missing information is never permission.** The zero value of every kind is invalid. An unknown model location counts as hosted. A guest without a history bound sees nothing (`Principal.CanSee`).
+- **Missing information is never permission.** The zero value of every kind is invalid. An unknown model location counts as hosted. A guest whose history bound is missing or zero sees nothing (`Principal.CanSee`).
 - **`Scope.Key()` is the only form used in storage.** It escapes names, so two scopes can't share a key. A malformed scope has no key.
 - **Names and text stay out of logs by default.** Types that hold them print only ids and sizes, and leave the text out of JSON.
 - **Errors come from closed sets** and never carry tokens, prompts or message text. They have no field that could. Provider errors keep the six kinds that ADR-023 and RPG share: `timeout`, `rate_limited`, `auth`, `refused`, `bad_response`, `unavailable`.
 - **Cancellation** uses the `context.Context`, triggered by shutdown, a deadline, or a Conch `cancel` intervention once B5 lands. A model call already sent can't be recalled; its output is discarded.
-- **Whispers and nets are ignored by default**, as RPG does today. An application that opts in gets context partitioned by audience and replies in kind.
+- **Whispers and nets are ignored by default**, as RPG does today. An application that opts in replies in kind. A whisper's context is the same whisper group. A net's context is empty, because Conch fixes a net message's readers when it is posted and doesn't say who they were, so a later member could otherwise be shown older messages.
 - **Unknown fields are tolerated** and missing required ones are errors, because Conch adds fields over time.
 
 ## 6. What goes where

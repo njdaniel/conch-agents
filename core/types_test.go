@@ -88,6 +88,7 @@ func TestInvalidScopeHasNoKey(t *testing.T) {
 		{InvalidOrigin, func(s *Scope) { s.Instance += "/" }},
 		{InvalidCommunity, func(s *Scope) { s.Community = "" }},
 		{InvalidChannelID, func(s *Scope) { s.ChannelID = 0 }},
+		{InvalidChannelID, func(s *Scope) { s.ChannelID = -7 }},
 		{InvalidAudience, func(s *Scope) { s.Audience = "" }},
 	}
 	for _, tt := range tests {
@@ -111,6 +112,16 @@ func TestAudience(t *testing.T) {
 		if a, err := WhisperAudience(ids...); a != "" || !errors.Is(err, InvalidAudience) {
 			t.Errorf("whisper %v: got %q, %v", ids, a, err)
 		}
+	}
+	many := make([]int64, maxWhisper+1)
+	for i := range many {
+		many[i] = int64(i + 1)
+	}
+	if a, err := WhisperAudience(many[:maxWhisper]...); err != nil || a.Validate() != nil {
+		t.Errorf("the largest whisper: %v", err)
+	}
+	if a, err := WhisperAudience(many...); a != "" || !errors.Is(err, InvalidAudience) {
+		t.Errorf("too large a whisper: got %q, %v", a, err)
 	}
 	if a, err := NetAudience(0); a != "" || !errors.Is(err, InvalidAudience) {
 		t.Errorf("net 0: got %q, %v", a, err)
@@ -142,6 +153,8 @@ func TestNormalizeOrigin(t *testing.T) {
 		"http://localhost:8080":       "http://localhost:8080",
 		"http://[0:0:0:0:0:0:0:1]:81": "http://[::1]:81",
 		"http://my_host":              "http://my_host",
+		"http://10.example":           "http://10.example",
+		"http://1.2.3.4.example":      "http://1.2.3.4.example",
 	} {
 		got, err := NormalizeOrigin(raw)
 		if err != nil || got != want {
@@ -159,6 +172,9 @@ func TestNormalizeOrigin(t *testing.T) {
 		"https://conch.example/c/one", "https://conch.example?", "https://conch.example?a=b",
 		"https://conch.example#", "https://conch.example#a", "https://cönch.example",
 		"https://conch%2eexample", "https://con ch.example", "https://[::1%25eth0]", "https://[127.0.0.1]",
+		"http://[::ffff:127.0.0.1]", "http://127.1", "http://2130706433", "http://0177.0.0.1",
+		"http://0x7f.0.0.1", "http://127.0.0.0x1", "http://127.0.0.01", "http://256.1.1.1",
+		"http://\u212Aelvin", "http://a.123",
 		"https://conch.example\n", "https://" + strings.Repeat("a", 254),
 	} {
 		got, err := NormalizeOrigin(raw)
@@ -243,12 +259,16 @@ func TestCanSee(t *testing.T) {
 	}{
 		{"member without a bound", member, Event{ID: 1}, true},
 		{"guest without a bound sees nothing", guest, Event{ID: 1 << 40}, false},
+		{"guest with a zero bound sees nothing", with(guest, bound(0)), Event{ID: 1 << 40}, false},
+		{"member with a zero bound", with(member, bound(0)), Event{ID: 1}, true},
 		{"guest, at the bound", with(guest, bound(10)), Event{ID: 10}, false},
 		{"guest, after the bound", with(guest, bound(10)), Event{ID: 11}, true},
 		{"guest, new reply in an old thread", with(guest, bound(10)), Event{ID: 12, ThreadRootID: 9}, false},
 		{"guest, reply in a new thread", with(guest, bound(10)), Event{ID: 12, ThreadRootID: 11}, true},
 		{"converted guest keeps the bound", with(member, bound(10)), Event{ID: 10}, false},
 		{"agent with a bound", with(Principal{ID: 1, Kind: KindAgent}, bound(10)), Event{ID: 10}, false},
+		{"old event claiming a new root", with(guest, bound(10)), Event{ID: 5, ThreadRootID: 900}, false},
+		{"event that is its own root", with(guest, bound(10)), Event{ID: 11, ThreadRootID: 11}, false},
 		{"negative bound", with(member, bound(-1)), Event{ID: 11}, false},
 		{"unknown kind", Principal{ID: 1}, Event{ID: 11}, false},
 		{"undefined kind", Principal{ID: 1, Kind: 9}, Event{ID: 11}, false},

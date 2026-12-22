@@ -4,8 +4,11 @@
 //
 // Types that hold names, messages or prompts print only ids and sizes, and leave
 // the text out of JSON, so that a stray log line can't expose it. This is a
-// safety net, not permission to log them: fmt ignores it for a value inside an
-// unexported field, and reading the text field directly bypasses it.
+// safety net, not permission to log them. It doesn't cover:
+//   - a text field read directly, or another encoding such as xml or gob
+//   - a value inside an unexported field, or converted to a type of your own
+//   - Scope and ProviderIdentity, which print in full. Validate a Scope first,
+//     so that its address can't hold a password.
 package core
 
 import (
@@ -27,6 +30,8 @@ const DefaultCommunity = "default"
 // Scope is where something was said and who could see it. Everything an agent
 // reads, remembers or answers belongs to exactly one Scope. Scopes are equal
 // only if all four parts are, so == is safe.
+//
+// The same Scope doesn't always mean the same readers: see NetAudience.
 type Scope struct {
 	Instance  string // the server, as NormalizeOrigin returns it
 	Community string // DefaultCommunity until Conch serves more than one
@@ -78,10 +83,16 @@ func NormalizeOrigin(raw string) (string, error) {
 		return "", InvalidOrigin
 	}
 
-	host := strings.ToLower(u.Hostname())
+	host := u.Hostname()
+	for _, c := range []byte(host) {
+		if c >= 0x80 { // before ToLower, which turns some of these into ASCII
+			return "", InvalidOrigin
+		}
+	}
+	host = strings.ToLower(host)
 	if strings.HasPrefix(u.Host, "[") {
 		ip, err := netip.ParseAddr(host)
-		if err != nil || !ip.Is6() || ip.Zone() != "" {
+		if err != nil || !ip.Is6() || ip.Is4In6() || ip.Zone() != "" {
 			return "", InvalidOrigin
 		}
 		host = "[" + ip.String() + "]"
@@ -106,11 +117,17 @@ func NormalizeOrigin(raw string) (string, error) {
 	return u.Scheme + "://" + host + ":" + port, nil
 }
 
-// validHostname accepts lowercase ASCII names and IPv4 addresses. A trailing
-// dot is refused, because it would be a second spelling of the same host.
+// validHostname accepts lowercase ASCII names and IPv4 addresses. It refuses
+// second spellings of the same host: a trailing dot, and IPv4 written in any
+// form but four plain decimal numbers, such as 127.1 or 0x7f.0.0.1.
 func validHostname(h string) bool {
 	if h == "" || len(h) > 253 {
 		return false
+	}
+	last := h[strings.LastIndexByte(h, '.')+1:]
+	if strings.HasPrefix(last, "0x") || strings.Trim(last, "0123456789") == "" {
+		ip, err := netip.ParseAddr(h)
+		return err == nil && ip.Is4()
 	}
 	for label := range strings.SplitSeq(h, ".") {
 		if label == "" {
@@ -137,8 +154,10 @@ const (
 	whisperPrefix = "whisper:"
 )
 
-// NetAudience is the members of one net. It is keyed by the net's id and not by
-// its members, because they change.
+// NetAudience is one net: its members and its monitors. It is keyed by the
+// net's id and not by who is in it, because that changes. Conch fixes who may
+// read a net message when it is posted and doesn't tell us who that was, so
+// someone who joined later can't see older messages with this same audience.
 func NetAudience(netID int64) (Audience, error) {
 	if netID <= 0 {
 		return "", InvalidAudience
@@ -146,13 +165,16 @@ func NetAudience(netID int64) (Audience, error) {
 	return Audience(netPrefix + strconv.FormatInt(netID, 10)), nil
 }
 
-// WhisperAudience is a fixed set of at least two principals, including the
-// author. Order and repeats don't matter.
+// maxWhisper is Conch's own limit.
+const maxWhisper = 64
+
+// WhisperAudience is a fixed set of 2 to 64 principals, including the author.
+// Order and repeats don't matter.
 func WhisperAudience(principalIDs ...int64) (Audience, error) {
 	ids := slices.Clone(principalIDs)
 	slices.Sort(ids)
 	ids = slices.Compact(ids)
-	if len(ids) < 2 || ids[0] <= 0 {
+	if len(ids) < 2 || len(ids) > maxWhisper || ids[0] <= 0 {
 		return "", InvalidAudience
 	}
 	parts := make([]string, len(ids))
@@ -215,41 +237,48 @@ func ParseKind(s string) (Kind, error) {
 func (k Kind) String() string { return name([]string{"", "human", "agent"}, uint8(k)) }
 
 // Principal is a person or an agent, as Conch describes it.
+//
+// Guest and HistoryAfter are facts about one channel, and must come from that
+// channel's current member list. If that can't be read, or doesn't list the
+// principal, leave Kind zero, so that CanSee refuses. A principal with only an
+// id and a kind looks like a member without limits.
 type Principal struct {
 	ID    int64
 	Kind  Kind   // zero if Conch doesn't say, for example because they left
 	Name  string `json:"-"` // for display only, and untrusted: never decide anything by it
 	Guest bool
 
-	// HistoryAfter hides every message up to and including this id. Nil means
-	// no limit for a member, but on a guest it means they see NOTHING: Conch
-	// leaves the field out when it is zero, and guests must always have one.
-	// Use CanSee instead of reading this directly.
+	// HistoryAfter hides every message up to and including this id. Nil or
+	// zero means no limit for a member, but on a guest it means they see
+	// NOTHING: Conch leaves the field out when it is zero, and guests must
+	// always have one. Use CanSee instead of reading this directly.
 	HistoryAfter *int64
 }
 
 // CanSee applies Conch's history rule to a message in p's own channel. A
 // message counts by its thread's root, so a new reply doesn't reveal an old
-// thread. It doesn't check membership or audience. Anything incomplete is
-// refused.
+// thread. Anything incomplete or impossible is refused.
+//
+// It doesn't check membership or audience, and p must come from the channel's
+// member list, not from Transport.Identity.
 func (p Principal) CanSee(e Event) bool {
-	if p.ID <= 0 || e.ID <= 0 || e.ThreadRootID < 0 {
+	if p.ID <= 0 || e.ID <= 0 || e.ThreadRootID < 0 || e.ThreadRootID >= e.ID {
 		return false
 	}
 	if p.Kind != KindHuman && p.Kind != KindAgent {
 		return false
 	}
-	if p.HistoryAfter == nil {
+	if p.HistoryAfter == nil || *p.HistoryAfter == 0 {
 		return !p.Guest
 	}
-	return *p.HistoryAfter >= 0 && e.RootID() > *p.HistoryAfter
+	return *p.HistoryAfter > 0 && e.RootID() > *p.HistoryAfter
 }
 
 // Event is one message.
 type Event struct {
 	ID           int64
 	Scope        Scope
-	Author       Principal // from Conch's ids, never from message text
+	Author       Principal // from Conch's ids and member list, never from message text
 	CreatedAt    time.Time
 	Text         string `json:"-"` // untrusted
 	ThreadRootID int64  // zero outside a thread
@@ -270,14 +299,19 @@ type Page struct {
 	Events []Event
 
 	// NextAfter is where the next page starts, or zero if there is none yet. A
-	// caller must check that it advances.
+	// caller must check that it advances. Never store it as a cursor: a zero
+	// would replay the channel. Use the last event's id.
 	NextAfter int64
 }
 
 // Transport is a connection to Conch as one agent. Its errors are
 // *TransportError. If the context ends, check ctx.Err for the reason.
+//
+// An implementation must never guess an audience. A message whose audience it
+// doesn't recognize is skipped or an error, never ChannelAudience.
 type Transport interface {
-	// Identity is who Conch says the credential belongs to.
+	// Identity is who Conch says the credential belongs to. It says nothing
+	// about any channel, so don't use the result with CanSee.
 	Identity(ctx context.Context) (Principal, error)
 	// Resolve finds a channel by name. The Scope has ChannelAudience.
 	Resolve(ctx context.Context, channelName string) (Scope, error)
@@ -319,6 +353,7 @@ type ProviderIdentity struct {
 
 // Provider is one model. It gets text and returns text; it has no tools. Its
 // errors are *ProviderError. If the context ends, check ctx.Err for the reason.
+// An implementation makes one attempt and never retries.
 type Provider interface {
 	Identity() ProviderIdentity
 	Chat(ctx context.Context, r ChatRequest) (ChatResponse, error)
@@ -362,7 +397,8 @@ type ChatResponse struct {
 	Usage *Usage // nil if the provider didn't say: charge the maximum
 }
 
-// Usage is what one call consumed.
+// Usage is what the provider says one call consumed. An implementation returns
+// no Usage at all if either number is negative, so that it can't refund a budget.
 type Usage struct {
 	InputTokens  int
 	OutputTokens int
@@ -392,14 +428,23 @@ func ParseOutcome(s string) (Outcome, error) {
 // State remembers what has been read and answered. It holds ids and outcomes,
 // never text. Its errors are StateError. Whoever implements it must stop a
 // second process from using the same storage.
+//
+// Reading covers every audience in a channel, so cursor methods take the
+// channel's Scope with ChannelAudience. Claim, Finish and RepliedInThread take
+// the event's own Scope.
 type State interface {
 	Cursor(s Scope) (id int64, ok bool, err error)
+	// SetCursor moves the cursor forward. A lower id changes nothing.
 	SetCursor(s Scope, id int64) error
 	// ResetCursor moves the cursor back, and forgets claims past the new
-	// position because Conch may use those message ids again.
+	// position in every audience of the channel, because Conch may use those
+	// message ids again. Use it only when the channel's own history has gone
+	// backwards. Otherwise old events would be answered twice.
 	ResetCursor(s Scope, id int64) error
 	// Claim durably records that an event is about to be handled. fresh is
-	// true for exactly one caller, ever. threadRootID is zero outside a thread.
+	// true for exactly one caller, until ResetCursor forgets the claim. After
+	// an error, don't act: the claim may or may not have been stored.
+	// threadRootID is zero outside a thread.
 	Claim(s Scope, id, threadRootID int64) (fresh bool, err error)
 	// Finish records how a claimed event ended. replyID is zero without a reply.
 	Finish(s Scope, id int64, o Outcome, replyID int64) error
@@ -410,7 +455,8 @@ type State interface {
 type Invocation struct {
 	Trigger Event
 	// Context is oldest first, has the trigger's Scope, and holds only what
-	// the trigger's author could see. It doesn't repeat the trigger.
+	// the trigger's author could see. It doesn't repeat the trigger. For a net
+	// it is empty, because nobody can tell what the author could see.
 	Context []Event
 }
 
