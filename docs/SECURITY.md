@@ -1,0 +1,159 @@
+# Security and threat model
+
+**Status: proposed.** Framework controls below are requirements for code that doesn't exist yet. Conch's controls exist today unless marked *planned*.
+
+Conch's own model for profiled bots is in its [chatbot threat model](https://github.com/njdaniel/conch/blob/90e9dde220b517eb9ecb58e323320be0ae1c2399/docs/design/server-chatbots-threat-model.md). This page covers ordinary agents, which is what Conch Agents uses first.
+
+## 1. Who enforces what
+
+| Label | Meaning | Holds if the agent process is compromised? |
+|---|---|---|
+| **[Conch]** | Enforced by `conchd` | Yes |
+| **[Framework]** | Enforced by this library inside the agent process | **No** |
+| **[App]** | The application's responsibility | **No** |
+
+The library runs inside the application, so it protects a well-meaning application from mistakes and hostile input. It can't contain a malicious application or a compromised host. Only Conch can do that, so the first control is always a narrow manifest.
+
+## 2. What we protect
+
+1. Private channel content, and history a reader isn't entitled to
+2. Conch agent credentials, provider keys and third-party tokens
+3. Application memory: campaign secrets, personal data, project data
+4. The integrity of actions: approvals, canon, external writes
+5. Money and compute
+6. People's knowledge that they are talking to an AI, and where their words go
+
+## 3. Trust boundaries
+
+```mermaid
+flowchart LR
+    U["People and other agents: untrusted text"] --> C["conchd: authority"]
+    C -->|"B1: only what the credential may read"| F["Agent process: library and application"]
+    F -->|"B2: data leaves"| M["Model provider"]
+    M -->|"B3: untrusted output"| F
+    F -->|"B4: narrow writes"| C
+    F -->|"B5: later, approved tools only"| X["External services"]
+    X -->|"untrusted results"| F
+```
+
+## 4. Main limitation: ordinary agents read broadly
+
+ADR-023 will send a *profiled* bot only the messages that invoke it. That is planned, not built. An **ordinary agent can read every channel-wide message in each channel it is granted**, whether or not it was addressed. The library ignores what it doesn't need, but a compromised agent process sees all of it.
+
+Until Conch offers a narrower path:
+
+- grant an agent only channels dedicated to it, or whose members accept it;
+- give `messages.post` a rate limit in the manifest, because [limits are optional](https://github.com/njdaniel/conch/blob/90e9dde220b517eb9ecb58e323320be0ae1c2399/docs/design/webhook-adapter.md) and a missing one means unlimited;
+- use a local model by default;
+- say in the channel topic that an AI agent reads the channel, and which model it uses.
+
+## 5. Threats
+
+### T1. Prompt injection from chat and external data
+
+- **[Conch]** The manifest limits what any reply can do.
+- **[Framework]** Untrusted text enters a prompt only inside tags carrying a random per-request nonce, and lookalike tags are removed. Fixed safety rules come first and can't be configured away. Models get no tools in M1–M3. Output is text: `@` is neutralized, control and bidirectional characters are removed, and length is capped.
+- **[App]** Bind any Conch webhook in the agent's channels to an *agent* principal. A webhook can post as a [human principal](https://github.com/njdaniel/conch/blob/90e9dde220b517eb9ecb58e323320be0ae1c2399/docs/design/webhook-adapter.md), with no rate limit and nothing in the message to show it. Outside text, such as an issue title containing the agent's name, would then look like a person invoking it.
+- **[App]** Validate any structured output in code before using it. Never treat model text as a decision.
+- **Residual:** injection is contained, not solved. A participant can still steer what the agent says where they can talk to it.
+- **Tests:** injection corpus; tag-escape attempts; output that tries to mention people.
+
+### T2. Leakage across users, channels or communities
+
+- **[Conch]** Membership, whisper and guest visibility rules on every read.
+- **[Framework]** Context, claims and cursors are keyed by (instance, community, channel, audience), so one invocation can't draw on two scopes. RPG's tables are keyed by channel name only; the library's identity check covers the difference ([ARCHITECTURE §5](ARCHITECTURE.md#5-interfaces)). Context is limited to what the invoker could see (rules below). Whispers and nets are ignored unless the application opts in, and replies keep the trigger's audience. One process holds one Conch credential.
+- **[Framework]** History bound, matching Conch's [own rule](https://github.com/njdaniel/conch/blob/90e9dde220b517eb9ecb58e323320be0ae1c2399/internal/server/store/audience.go):
+  - a message counts by its **thread root's** id, so a new reply in an old thread stays hidden;
+  - the bound applies to **any** member with `history_after`, not only current guests;
+  - a guest with no bound sees nothing, so the context holds only the invoking message. Conch omits the field when it is zero, so a missing bound on a guest is never read as unlimited.
+- **[App]** Filter memory by audience in the query, before the prompt, as RPG does. Never fetch broadly and ask the model to withhold.
+- **Residual:** membership can change between the check and the post. RPG documents this window; only a server-side gate closes it.
+- **Tests:** a unique sentinel in scope A never appears in any request built for scope B; the bound with an old thread, a converted guest and a guest without a bound; a renamed, recreated and moved channel; two communities that reuse the same channel and message ids.
+
+### T3. Identity spoofing and privilege escalation
+
+- **[Conch]** Authenticates every author; principal names are unique; agents are refused human-only routes, including approval decisions.
+- **[Framework]** Refuses to start unless `whoami` says `agent`. Author identity comes only from Conch's ids. The library contains no call to an admin, credential or approval-decision route.
+- **[App]** Grant roles, such as a DM, by principal id in operator configuration, never by name or message text.
+- **Residual:** lookalike display names; a stolen credential works until it is revoked.
+- **Tests:** a human credential is refused; text claiming to be an operator has no effect; the set of routes called matches an allowlist.
+
+### T4. Unauthorized tool execution
+
+- **[Conch]** MCP tools are checked against the manifest. Only people decide approvals, and a requester can't approve its own.
+- **[Framework]** No tool support in M1–M3. Later: deny by default, a fixed set registered at start, typed arguments validated in code, and approval required for any write or any call whose destination the model chooses. A model never receives a shell, the filesystem or arbitrary network access.
+- **[App]** Chooses tools and holds their credentials, scoped as narrowly as the service allows. Checks that the approved arguments are exactly the ones executed.
+- **Residual:** approval of *external* actions is checked in the agent process, so a compromised process can skip it. Prefer credentials that can't perform the action at all.
+- **Tests (M5):** an unregistered tool is refused; rejected, expired and altered approvals don't execute; an approval is used once.
+
+### T5. Memory poisoning
+
+- **[Framework]** Stores no message content. State holds ids, outcomes and token counts.
+- **[App]** Record the source and author of each memory. Require a person's confirmation before a memory affects others, as RPG does for canon. Provide list, correct and delete. Treat recalled memory as untrusted in prompts.
+- **Residual:** people can approve false information.
+- **Tests:** state files contain no message text after a full run; an app-level test shows that unapproved content doesn't become fact.
+
+### T6. Compromised agent or model provider
+
+- **[Conch]** Manifest, rate limits, revocation (which closes live sockets) and audit bound the damage.
+- **[Framework]** Provider output is untrusted input. Responses are size-limited while streaming and time-limited overall. Redirects and proxy variables are ignored. Hosted endpoints require HTTPS.
+- **[App]** One credential and one OS user per application; provider-side spending caps.
+- **Residual:** a hosted provider keeps whatever its terms allow. A compromised process exposes everything it can read.
+- **Tests:** oversized, slow, malformed and redirecting responses; a revoked credential stops the agent.
+
+### T7. Credential theft and accidental disclosure
+
+- **[Conch]** Tokens are hashed at rest, and can be revoked and rotated.
+- **[Framework]** Secrets come from an environment variable or a file with no group or other access. They are held in a type that prints as redacted. Logs and errors carry ids and codes only, never message text, prompts, tokens or keys. A redirect never carries a credential to another host.
+- **[App]** Keep secrets out of prompts, memory and configuration files in version control.
+- **Residual:** root on the host can read them.
+- **Tests:** sentinel secrets are absent from all logs, errors and state, including failure paths; a world-readable key file is refused.
+
+### T8. Loops between agents
+
+- **[Conch]** Per-agent rate limits, when the manifest declares them.
+- **[Framework]** Ignores its own messages and other agents by default. Answers only explicit triggers, once each. A reply in a thread is a trigger only if the thread's root invoked the agent, unless the application turns on the wider rule (OD-12). Its output can't mention anyone. If an application enables agent replies, a cap on consecutive agent turns applies.
+- **[App]** Leave agent replies off unless there is a specific need.
+- **Residual:** with agent replies on, loops run up to the caps. A webhook bound to a human principal passes the agent filter (see T1).
+- **Tests:** two agents facing each other stop; an agent quoting its own name doesn't trigger itself.
+
+### T9. Duplicate actions after a restart or reconnect
+
+- **[Conch]** One reply per trigger for profiled bots (*planned*). Nothing equivalent for ordinary agents.
+- **[Framework]** Claims each trigger durably before any side effect, never retries a post and drops old triggers. The built-in SQLite state locks its file against a second process.
+- **[App]** An application with its own state store must provide that lock itself.
+- **[App]** Give each external action its own key, recorded before the call. Report an unknown outcome as unknown.
+- **Residual:** a reply can be lost. Restoring an old state file can repeat recent replies, limited by the trigger age limit. Two installations with separate state would both answer.
+- **Tests:** a crash at every step; overlapping pages; a timeout after the server accepted the post; a second process is refused; channel history that went backwards.
+
+### T10. Background abuse and runaway cost
+
+- **[Conch]** Rate limits on posts, when declared.
+- **[Framework]** Limits on concurrency, queue length, replies per minute, triggers per person, and input and output size. A daily token cap survives restarts: each call reserves its maximum first, and is charged in full if usage is unknown. Backoff is bounded and honours `Retry-After`. There are no background tasks in M1–M3.
+- **[App]** Later, schedules are created by an authorized person and are visible, limited in number and easy to cancel.
+- **Residual:** a buggy process can bypass its own caps. Set a spending limit with the provider too.
+- **Tests:** concurrent calls at the cap; restart with an open reservation; missing usage data; a day boundary; provider outage.
+
+## 6. Hosted models and consent
+
+An ordinary agent bypasses the consent controls Conch plans for profiled bots, so the library must not make hosted use easy to enable by accident.
+
+- Local means a literal loopback or private address, or `localhost`. Link-local, cloud metadata and unspecified addresses are refused. A DNS name counts as hosted, because its address can change.
+- **An address can't prove where text ends up.** A gateway on the same machine may forward to a hosted service. The operator therefore declares local or hosted, and the library refuses only declarations that are plainly wrong. Disclosure repeats the operator's declaration.
+- A hosted provider won't start unless configuration names that exact destination. Changing the endpoint voids the opt-in. RPG keeps its existing `allow_hosted = true` setting, which its adapter applies to the endpoint in the same file. That is weaker, but it keeps current configurations working and rollback simple.
+- The operator must tell the channel. The library answers a fixed disclosure command with the model, the destination and whether it is hosted, without calling the model.
+- This is weaker than ADR-023, where the server enforces consent. It doesn't replace the per-channel opt-in or the author veto.
+
+## 7. Security gates
+
+| Change | Gate |
+|---|---|
+| Triggers, claims, prompt envelope, transport, provider HTTP, secrets | A test that fails without the change, plus an independent security review |
+| New runtime dependency, new outbound destination, new kind of stored data | Owner sign-off |
+| Tools, approvals, scheduling, shared memory, multi-agent, voice | Owner-approved design and threat-model update first |
+| Release | Security review of the diff since the last release |
+| Anything in Conch or Conch RPG | That repository's own process |
+
+## 8. Reporting
+
+Report vulnerabilities privately to the repository owner, not in a public issue. Enabling GitHub private vulnerability reporting is part of OD-11.

@@ -1,0 +1,52 @@
+# Compatibility and releases
+
+**Status: proposed.** There is no release yet.
+
+## Versions examined
+
+| Project | Commit | Date | License | Notes |
+|---|---|---|---|---|
+| Conch | [`90e9dde`](https://github.com/njdaniel/conch/tree/90e9dde220b517eb9ecb58e323320be0ae1c2399) | 2026-12-19 | AGPL-3.0 | alpha.33 |
+| Conch RPG | [`91dc2a3`](https://github.com/njdaniel/conch-rpg/tree/91dc2a3d370c9f20e16a6ccd2bfa79b7d0ce41e0) | 2026-12-16 | MIT | 0.1.0 |
+
+Once there are releases, this table lists each version with the Conch commits and RPG versions it was tested against. Only tested combinations are listed as supported.
+
+## Conch routes used in M1–M3
+
+| Route | Manifest needs | Purpose |
+|---|---|---|
+| `GET /v1/whoami` | – | Confirm the credential is an agent |
+| `GET /v1/channels` | – | Match channel names to ids |
+| `GET /v2/channels/{channel}/messages` | `messages.read`, channel `read` | Events and recent context |
+| `POST /v2/channels/{channel}/messages` | `messages.post`, channel `post` | Thread replies |
+| `GET /v1/channels/{channel}/members` | `messages.read`, channel `read` | Author kind, history bound |
+| `/v1/sessions`, `/v1/runs`, `/v1/interventions` (B5, optional) | `sessions.manage`, `runs.manage` | Presence and cancel |
+
+RPG's [contract page](https://github.com/njdaniel/conch-rpg/blob/91dc2a3d370c9f20e16a6ccd2bfa79b7d0ce41e0/docs/conch-integration.md) documents the message, member and `whoami` routes. The channel list is new for RPG. The server address may include a path, because ADR-024 plans `/c/<slug>/` routes. Existing root routes stay on the default community.
+
+## How Conch changes are caught
+
+1. **Offline tests** use the in-memory fake and run on every change.
+2. **Fixture tests** check out Conch at the pinned commit and parse its golden files, including the mention table.
+3. **Live tests** build `conchd` at the pinned commit, start a disposable instance and run the reference agent against it.
+4. **A scheduled job** repeats 2 and 3 against Conch's `main` and reports failures without blocking work here.
+
+A new Conch field is ignored. A missing or changed field that the library needs is an error, never a guess. An unexpected refusal is reported and not worked around.
+
+## Relationship to profiled bots
+
+The library doesn't send `in_reply_to` or `bot_revision`, and doesn't support a principal with a bot profile. Once [conch#2925](https://github.com/njdaniel/conch/issues/2925) and [conch#2926](https://github.com/njdaniel/conch/issues/2926) ship, a profile attached to one of these agents will make Conch refuse its history reads. The agent must then stop with a clear message rather than retry. Support would be a second transport, decided separately.
+
+## Versioning
+
+- Semantic versioning. Before 1.0, a minor version may break the API, and the changelog says how to migrate.
+- 1.0 requires two applications in regular use and a completed security review.
+- Conformance vectors carry their own version. A changed expectation is a breaking change.
+- Applications pin an exact version and lockfile hash. Security fixes go to the latest minor version.
+
+## Upgrade and rollback
+
+- The library's own state file has a schema version. Upgrades are applied forward, after a backup copy is made.
+- Older code refuses a newer state file instead of guessing.
+- Restoring an old state file can repeat replies to recent messages. Wait longer than the trigger age limit before restarting, or start from the newest message.
+- RPG keeps its own database and schema and configuration format throughout the migration, so rolling back is a dependency and code revert. The library's extra identity and budget file is left behind and ignored. C2 and C3 must each prove this by rolling back with a real configuration, including a hosted one.
