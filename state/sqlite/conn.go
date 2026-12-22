@@ -48,5 +48,13 @@ type sqliteConn interface {
 // flag itself when the next statement starts.
 type keptConn struct{ sqliteConn }
 
-func (keptConn) ResetSession(context.Context) error { return nil }
-func (keptConn) IsValid() bool                      { return true }
+func (keptConn) IsValid() bool { return true }
+
+// ResetSession runs before each reuse. It ends a transaction that a plain
+// "BEGIN" left open: later writes would join it, seem to succeed and be lost.
+func (k keptConn) ResetSession(context.Context) error {
+	// It fails if no transaction is open, which is the usual case. The caller's
+	// context stays out of it, so that cancelling can't skip it.
+	_, _ = k.ExecContext(context.Background(), "ROLLBACK", nil)
+	return nil
+}

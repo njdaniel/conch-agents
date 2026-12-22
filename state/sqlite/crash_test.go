@@ -335,6 +335,34 @@ func TestCancelledQueryKeepsTheLock(t *testing.T) {
 	}
 }
 
+// A transaction that a plain statement leaves open must not swallow what others
+// write later.
+func TestAbandonedTransactionIsRolledBack(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.db")
+	s := mustOpen(t, path, crashConfig())
+	if _, err := s.DB().Exec(`BEGIN; INSERT INTO app VALUES (1); nonsense`); err == nil {
+		t.Fatal("nonsense was accepted")
+	}
+	claim(t, s, 1, true)
+	if _, err := s.DB().Exec(`BEGIN; INSERT INTO app VALUES (2)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB().Exec(`INSERT INTO app VALUES (3)`); err != nil {
+		t.Fatal(err)
+	}
+	refuseSecondProcess(t, path)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s = mustOpen(t, path, crashConfig())
+	claim(t, s, 1, false)
+	var kept string
+	if err := s.DB().QueryRow(`SELECT group_concat(x) FROM app`).Scan(&kept); err != nil || kept != "3" {
+		t.Errorf("kept %q, %v; want only 3", kept, err)
+	}
+}
+
 // TestLostConnectionEndsTheStore closes the connection in the ways that
 // database/sql offers. The lock goes with it, so nothing may work afterwards.
 func TestLostConnectionEndsTheStore(t *testing.T) {

@@ -227,7 +227,7 @@ type Agent interface {
 Design notes:
 
 - **`State` follows semantics RPG already proved** ([store.py](https://github.com/njdaniel/conch-rpg/blob/91dc2a3d370c9f20e16a6ccd2bfa79b7d0ce41e0/src/conch_rpg/memory/store.py)), including its outcomes `replied`, `dropped` and `failed`. RPG keys its tables by channel *name* alone, which would let a recreated channel, or another server, inherit old cursors and claims. The library keys by the whole scope. It also records the server, the agent's id and each channel's name and id, and refuses to start if they no longer match.
-- **Whoever implements `State` must keep a second process out.** The SQLite version locks its file, and stops working if it ever loses the lock. If it is given the application's own database instead, the application must provide the lock.
+- **Whoever implements `State` must keep a second process out.** The SQLite version locks its file, and stops working if the connection that holds the lock is closed. If it is given the application's own database instead, the application must provide the lock.
 - **`ResetCursor` also forgets claims past the new position**, as RPG's does, because those message ids may be reused after a restore.
 - **Conch addresses channels by name**, but ids are what stay true. The transport resolves names through `GET /v1/channels`, and stops handling a channel if a message or a fresh lookup shows a different id.
 - **`Transport.reply` takes the event being answered**, not a channel. A reply always goes to the trigger's thread and audience. Posting without a trigger is deliberately missing until M4.
