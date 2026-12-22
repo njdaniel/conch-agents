@@ -14,8 +14,12 @@ const MaxReplyBytes = 160 << 10
 // CleanReply makes a model's text safe to post. The result:
 //   - can't mention anyone: Conch's rule needs a plain "@", so each becomes the
 //     fullwidth U+FF20, which looks the same
-//   - has no control, bidirectional or invisible formatting characters
+//   - has no control, bidirectional or invisible characters, except line breaks,
+//     tabs and the few that cleanText allows
 //   - is valid UTF-8 of at most maxBytes, or MaxReplyBytes if that is less
+//
+// The cap cuts without a sign, which can change what a sentence means. Set it
+// well above the model's output limit, or tell the reader that text was cut.
 //
 // An empty result means there is nothing to post. A maxBytes of zero or less
 // gives one, because a missing limit isn't permission.
@@ -24,28 +28,40 @@ func CleanReply(text string, maxBytes int) string {
 	return strings.TrimSpace(cutText(strings.TrimSpace(text), min(maxBytes, MaxReplyBytes)))
 }
 
-// cleanText returns valid UTF-8 in which "\n" is the only line break, and in
-// which nothing is hidden from a person reading it but may be read by a model.
+// cleanText returns valid UTF-8 in which "\n" is the only line break. It drops
+// control characters and all that Unicode lists as invisible (default ignorable)
+// or as format characters, because a model may read what a person can't see.
+//
+// What stays: tabs, a few visible Arabic signs that count as format characters,
+// and the joiners and emoji selectors that some scripts and emoji need. Those
+// last stay only after a visible non-ASCII character: one selector, one joiner,
+// or both in that order. A long hidden message can't fit, but a few bits beside
+// each such character can. Blank characters, such as wide spaces, also stay.
 func cleanText(s string) string {
 	s = strings.ReplaceAll(strings.ToValidUTF8(s, "\ufffd"), "\r\n", "\n")
+	prev := '\n' // the last character kept
 	return strings.Map(func(r rune) rune {
-		switch r {
-		case '\n', '\t':
-			return r
-		case '\r', '\v', '\f', '\u0085', '\u2028', '\u2029':
-			return '\n'
-		case '\u200c', '\u200d': // joiners, which some scripts and emoji need
-			return r
-		}
-		// Every bidirectional control is in Cf. So are a few visible Arabic
-		// signs, which stay.
-		if unicode.IsControl(r) ||
-			unicode.Is(unicode.Cf, r) && !unicode.Is(unicode.Prepended_Concatenation_Mark, r) {
+		switch {
+		case r == '\n' || r == '\t':
+		case strings.ContainsRune("\r\v\f\u0085\u2028\u2029", r):
+			r = '\n'
+		case isJoiner(r) || isEmojiSelector(r):
+			if prev < utf8.RuneSelf || unicode.IsSpace(prev) || isJoiner(prev) ||
+				isEmojiSelector(prev) && isEmojiSelector(r) {
+				return -1
+			}
+		case unicode.Is(unicode.Prepended_Concatenation_Mark, r):
+		case unicode.IsControl(r) || unicode.In(r, unicode.Cf,
+			unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector):
 			return -1
 		}
+		prev = r
 		return r
 	}, s)
 }
+
+func isJoiner(r rune) bool        { return r == '\u200c' || r == '\u200d' }
+func isEmojiSelector(r rune) bool { return r == '\ufe0e' || r == '\ufe0f' }
 
 // maxCluster limits how far cutText looks back, so that a long pile of accents
 // can't make it drop everything.
@@ -79,7 +95,7 @@ func cutText(s string, n int) string {
 }
 
 func joinsPrevious(r rune) bool {
-	return unicode.IsMark(r) || r == '\u200c' || r == '\u200d' ||
+	return unicode.IsMark(r) || isJoiner(r) ||
 		r >= 0x1f3fb && r <= 0x1f3ff // skin tones
 }
 
@@ -205,6 +221,10 @@ func fold(r rune) byte {
 		if r = (r-0x1d400)%52 + 'A'; r > 'Z' {
 			r += 'a' - 'Z' - 1
 		}
+	case r >= 0x1ccd6 && r <= 0x1ccef: // outlined capitals
+		r -= 0x1ccd6 - 'A'
+	case r >= 0x1ccf0 && r <= 0x1ccf9: // outlined digits
+		r -= 0x1ccf0 - '0'
 	case r >= 0x1d7ce && r <= 0x1d7ff: // mathematical digits
 		r = (r-0x1d7ce)%10 + '0'
 	}
@@ -221,8 +241,9 @@ func fold(r rune) byte {
 }
 
 // lookalikes covers only the characters that our tags use. It was made from
-// Unicode's confusables.txt (2026-08-06; see THIRD_PARTY_NOTICES.md) and compatibility decompositions, plus
-// digits and signs that people use as letters, and more kinds of bracket.
+// Unicode's confusables.txt 18.0.0 and the compatibility decompositions in
+// UnicodeData.txt 15.0.0 (see THIRD_PARTY_NOTICES.md), plus digits and signs
+// that people use as letters, and more kinds of bracket.
 var lookalikes = func() map[rune]byte {
 	m := map[rune]byte{}
 	for c, like := range map[byte]string{

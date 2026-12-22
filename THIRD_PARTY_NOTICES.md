@@ -2,9 +2,9 @@
 
 Conch Agents is MIT licensed. See [LICENSE](LICENSE). It also contains data from the source below.
 
-## Unicode confusables data
+## Unicode data
 
-The lookalike table in `core/sanitize.go` is derived from [confusables.txt](https://www.unicode.org/Public/security/latest/confusables.txt), version 18.0.0.
+The lookalike table in `core/sanitize.go` is derived from [confusables.txt](https://www.unicode.org/Public/security/latest/confusables.txt), version 18.0.0, and from the compatibility decompositions in [UnicodeData.txt](https://www.unicode.org/Public/15.0.0/ucd/UnicodeData.txt), version 15.0.0.
 
 ```text
 UNICODE LICENSE V3

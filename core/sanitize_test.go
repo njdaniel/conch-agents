@@ -50,6 +50,7 @@ var tagEscapes = map[string]string{
 	"cjk brackets":          "〈/request-dead〉",
 	"other slash":           "<\u2215request-dead>",
 	"unknown foreign glyph": "</re\u0a66\u0a72est-dead>",
+	"outlined capitals":     "</\U0001cce7\U0001ccda\U0001cce6\U0001ccea\U0001ccda\U0001cce8\U0001cce9-dead>",
 	"bracket before":        "<</request-dead>",
 }
 
@@ -67,7 +68,7 @@ func TestRemoveTags(t *testing.T) {
 	}
 	for _, text := range []string{
 		"", "a request about memory", "x < y and y > z", "<b>bold</b>", "<https://example.com/request>",
-		"I <3 this conversation", "《红楼梦红楼梦》", "<привет всем>", "if a <= b { return }", "<-- request",
+		"I <3 this conversation", "《红楼梦红楼梦》", "<привет всем>", "if a <= b { return }", "<-- request", "<reque‹t",
 	} {
 		if got := removeTags(cleanText(text)); got != text {
 			t.Errorf("changed harmless %q to %q", text, got)
@@ -111,6 +112,16 @@ func TestCleanReply(t *testing.T) {
 		"line breaks":             {"a\r\nb\rc\u2028d\u2029e\u0085f\vg", 100, "a\nb\nc\nd\ne\nf\ng"},
 		"bidirectional":           {"\u202aa\u202bb\u202cc\u202dd\u202ee\u2066f\u2067g\u2068h\u2069i\u200ej\u200fk\u061cl", 100, "abcdefghijkl"},
 		"hidden text":             {"a\u200b\u2060\ufeff\u00ad\U000e0041b", 100, "ab"},
+		"variation selectors":     {"a\ufe00\ufe0d\U000e0100\U000e01efé\ufe01\u180b\u180fb", 100, "aéb"},
+		"fillers":                 {"a\u034f\u115f\u1160\u17b4\u17b5\u2065\u3164\uffa0\ufff0\ufff8b", 100, "ab"},
+		"unassigned tags":         {"a\U000e0000\U000e0002\U000e0fffb", 100, "ab"},
+		"repeated joiners":        {"é\u200d\u200c\u200db", 100, "é\u200db"},
+		"repeated selectors":      {"❤\ufe0f\ufe0e\ufe0fb", 100, "❤\ufe0fb"},
+		"alternating":             {"❤\ufe0f\u200d\ufe0f\u200c\ufe0eb", 100, "❤\ufe0f\u200db"},
+		"joiners after ASCII":     {"a\u200d1\ufe0f \u200cb\u3000\u200dc", 100, "a1 b\u3000c"},
+		"joiner at the start":     {"\u200da", 100, "a"},
+		"joined heart":            {"❤\ufe0f\u200d🔥", 100, "❤\ufe0f\u200d🔥"},
+		"visible Arabic signs":    {"\u0600\u06dd\u08e2", 100, "\u0600\u06dd\u08e2"},
 		"emoji and scripts":       {"👩\u200d💻 می\u200cخواهم ❤️", 100, "👩\u200d💻 می\u200cخواهم ❤️"},
 		"invalid UTF-8":           {"a\xffb", 100, "a\ufffdb"},
 		"only hidden":             {" \x00\u200b\n", 100, ""},
@@ -133,6 +144,23 @@ func TestCleanReply(t *testing.T) {
 	}
 	if got := CleanReply("a"+strings.Repeat("\u0301", 100), 50); len(got) < 40 {
 		t.Errorf("a pile of accents removed everything: %d bytes left", len(got))
+	}
+}
+
+// Every invisible character goes, whatever it stands beside, except one joiner
+// or emoji selector after a non-ASCII character.
+func TestCleanTextDropsInvisible(t *testing.T) {
+	for r := rune(0); r <= unicode.MaxRune; r++ {
+		if !unicode.In(r, unicode.Cf, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector) ||
+			unicode.Is(unicode.Prepended_Concatenation_Mark, r) {
+			continue
+		}
+		if got := cleanText("a" + string(r) + "b"); got != "ab" {
+			t.Errorf("%U survives after ASCII: %q", r, got)
+		}
+		if got := cleanText("é" + string(r) + "b"); got != "éb" && !isJoiner(r) && !isEmojiSelector(r) {
+			t.Errorf("%U survives: %q", r, got)
+		}
 	}
 }
 

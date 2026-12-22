@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -37,7 +38,7 @@ const (
 	PromptBadReminder                           // more than one line, or too long
 	PromptBadLimit                              // a limit is negative, or there is none for the request
 	PromptBadNonce                              // too weak, or part of the text
-	PromptBadRequest                            // the trigger is malformed or removed, or isn't the asker's
+	PromptBadRequest                            // the trigger is malformed or removed, or the asker can't have written it
 	PromptRequestTooLong                        // the trigger is over MaxRequestBytes
 	PromptMemoryTooLong                         // memory alone is over the context limit
 )
@@ -147,8 +148,7 @@ func (p *Prompt) Build(in PromptInput) (ChatRequest, error) {
 	if !strongNonce(in.Nonce) {
 		return ChatRequest{}, PromptBadNonce
 	}
-	if trigger.Scope.Validate() != nil || trigger.ID <= 0 || trigger.Removed ||
-		in.Asker.ID <= 0 || in.Asker.ID != trigger.Author.ID {
+	if trigger.ID <= 0 || trigger.Removed || !couldAsk(trigger, in.Asker) {
 		return ChatRequest{}, PromptBadRequest
 	}
 	trigger.Author = in.Asker
@@ -200,7 +200,7 @@ func (p *Prompt) Build(in PromptInput) (ChatRequest, error) {
 // them. For a trigger in a net the result is always empty, because Conch
 // doesn't say who could read an older net message.
 func BoundContext(trigger Event, asker Principal, history []Event, l ContextLimits) []Event {
-	if trigger.Scope.Validate() != nil || asker.ID != trigger.Author.ID ||
+	if l.Messages <= 0 || l.Bytes <= 0 || !couldAsk(trigger, asker) ||
 		strings.HasPrefix(string(trigger.Scope.Audience), netPrefix) {
 		return nil
 	}
@@ -232,6 +232,16 @@ func BoundContext(trigger Event, asker Principal, history []Event, l ContextLimi
 	return kept
 }
 
+// couldAsk reports whether asker wrote trigger, in a valid place that they can
+// read. A whisper names its readers, so there it can be checked.
+func couldAsk(trigger Event, asker Principal) bool {
+	if trigger.Scope.Validate() != nil || asker.ID <= 0 || asker.ID != trigger.Author.ID {
+		return false
+	}
+	readers, ok := strings.CutPrefix(string(trigger.Scope.Audience), whisperPrefix)
+	return !ok || slices.Contains(strings.Split(readers, ","), strconv.FormatInt(asker.ID, 10))
+}
+
 // renderEvent writes one message. Its first line is ours, except for the name,
 // which comes last so that it can't pretend to be another part. Every line of
 // text is indented, so that text can't pretend to be the next message.
@@ -240,7 +250,7 @@ func renderEvent(e Event, self int64) string {
 	if e.Author.Kind == KindHuman || e.Author.Kind == KindAgent {
 		kind = e.Author.Kind.String()
 	}
-	if e.Author.ID == self {
+	if self != 0 && e.Author.ID == self {
 		kind = "you, " + kind
 	}
 	return fmt.Sprintf("#%d from %s %d, name: %s\n%s", e.ID, kind, e.Author.ID, renderName(e.Author.Name), renderText(e.Text))
