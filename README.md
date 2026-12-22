@@ -1,8 +1,8 @@
 # Conch Agents
 
-A proposed library for building AI agents that take part in [Conch](https://github.com/njdaniel/conch), the self-hosted chat and voice platform.
+A planned library for building AI agents that take part in [Conch](https://github.com/njdaniel/conch), the self-hosted chat and voice platform.
 
-**Status: design.** Nothing is built or released. Python is the provisional choice, and a [Go vs Python benchmark](https://github.com/njdaniel/conch-agents/issues/2) comes before the decision. The architecture is waiting for owner approval, and the code examples in the documents are sketches.
+**Status: design.** Nothing is built or released. It will be written in Go. The architecture was approved on 2026-12-22, and the code examples in the documents are sketches.
 
 ## What it is for
 
@@ -10,9 +10,9 @@ Every Conch agent has to solve the same problems: knowing when it was addressed,
 
 | Application | Role | Status |
 |---|---|---|
-| [Conch RPG](https://github.com/njdaniel/conch-rpg) | AI game master with campaign memory | Working prototype; first planned user |
-| Conch Projects | Project knowledge, CI and repository help | Future |
-| Conch Personal | Personal notes, reminders and planning | Future |
+| [Conch RPG](https://github.com/njdaniel/conch-rpg) | AI game master with campaign memory | Working Python prototype; moves to Go and this library later |
+| Conch Projects | Project knowledge, CI and repository help | Future; a candidate for first user |
+| Conch Personal | Personal notes, reminders and planning | Future; a candidate for first user |
 | Custom agents | Anything else | Future |
 
 ```mermaid
@@ -28,11 +28,12 @@ Conch stays in charge of identity, permissions and delivery, and works fully wit
 
 ## Documents
 
-- [Decisions](docs/DECISIONS.md): what the owner needs to decide, with recommendations. **Start here to review.**
+- [Decisions](docs/DECISIONS.md): what the owner decided, and why
 - [Architecture](docs/ARCHITECTURE.md): what exists, what would be shared, and who is responsible for what
 - [Security](docs/SECURITY.md): threat model and required controls
-- [Roadmap](docs/ROADMAP.md): milestones and draft issues
+- [Roadmap](docs/ROADMAP.md): milestones and issues
 - [Compatibility](docs/COMPATIBILITY.md): Conch versions, releases and rollback
+- [Go vs Python benchmark](docs/benchmarks/go-vs-python.md): what was measured before Go was chosen
 - [AGENTS.md](AGENTS.md): rules for contributors and coding agents
 
 ## Tracking
@@ -45,4 +46,4 @@ Conch stays in charge of identity, permissions and delivery, and works fully wit
 
 ## License
 
-Not decided yet; MIT is proposed ([OD-3](docs/DECISIONS.md#od-3-license-mit)). Until a license is added, no permission to reuse is granted.
+MIT ([OD-3](docs/DECISIONS.md#od-3-license-mit)). The license file is added with the first code. Until then, no permission to reuse is granted.

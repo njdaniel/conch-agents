@@ -1,6 +1,6 @@
 # Security and threat model
 
-**Status: proposed.** Framework controls below are requirements for code that doesn't exist yet. Conch's controls exist today unless marked *planned*.
+**Status: accepted on 2026-12-22, not built.** Framework controls below are requirements for code that doesn't exist yet. Conch's controls exist today unless marked *planned*.
 
 Conch's own model for profiled bots is in its [chatbot threat model](https://github.com/njdaniel/conch/blob/90e9dde220b517eb9ecb58e323320be0ae1c2399/docs/design/server-chatbots-threat-model.md). This page covers ordinary agents, which is what Conch Agents uses first.
 
@@ -61,7 +61,7 @@ Until Conch offers a narrower path:
 ### T2. Leakage across users, channels or communities
 
 - **[Conch]** Membership, whisper and guest visibility rules on every read.
-- **[Framework]** Context, claims and cursors are keyed by (instance, community, channel, audience), so one invocation can't draw on two scopes. RPG's tables are keyed by channel name only; the library's identity check covers the difference ([ARCHITECTURE §5](ARCHITECTURE.md#5-interfaces)). Context is limited to what the invoker could see (rules below). Whispers and nets are ignored unless the application opts in, and replies keep the trigger's audience. One process holds one Conch credential.
+- **[Framework]** Context, claims and cursors are keyed by (instance, community, channel, audience), so one invocation can't draw on two scopes. RPG's current tables are keyed by channel name only, so its Go rewrite must widen the key ([ARCHITECTURE §5](ARCHITECTURE.md#5-interfaces)). Context is limited to what the invoker could see (rules below). Whispers and nets are ignored unless the application opts in, and replies keep the trigger's audience. One process holds one Conch credential.
 - **[Framework]** History bound, matching Conch's [own rule](https://github.com/njdaniel/conch/blob/90e9dde220b517eb9ecb58e323320be0ae1c2399/internal/server/store/audience.go):
   - a message counts by its **thread root's** id, so a new reply in an old thread stays hidden;
   - the bound applies to **any** member with `history_after`, not only current guests;
@@ -156,4 +156,4 @@ An ordinary agent bypasses the consent controls Conch plans for profiled bots, s
 
 ## 8. Reporting
 
-Report vulnerabilities privately to the repository owner, not in a public issue. Enabling GitHub private vulnerability reporting is part of OD-11.
+Report vulnerabilities through [GitHub private vulnerability reporting](https://github.com/njdaniel/conch-agents/security/advisories/new), not in a public issue.
