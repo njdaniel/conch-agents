@@ -12,9 +12,9 @@ import (
 	"time"
 
 	"github.com/njdaniel/conch-agents/core"
-	"github.com/njdaniel/conch-agents/internal/secret"
 	"github.com/njdaniel/conch-agents/provider"
 	"github.com/njdaniel/conch-agents/provider/internal/wire"
+	"github.com/njdaniel/conch-agents/secret"
 )
 
 type Config struct {

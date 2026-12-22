@@ -10,9 +10,9 @@ import (
 	"time"
 
 	"github.com/njdaniel/conch-agents/core"
-	"github.com/njdaniel/conch-agents/internal/secret"
 	"github.com/njdaniel/conch-agents/provider"
 	"github.com/njdaniel/conch-agents/provider/internal/wiretest"
+	"github.com/njdaniel/conch-agents/secret"
 )
 
 const good = `{"id":"x","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"hi",` +
