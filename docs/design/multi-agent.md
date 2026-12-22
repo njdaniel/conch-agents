@@ -365,7 +365,7 @@ Parallel requests share the same cores, so they save nothing. **Delegation with 
 
 ## 7. Benchmark and evaluation plan
 
-This uses the shared evaluation runner that all five designs share, and adds only task sets and a scorer.
+This uses the shared evaluation runner (EVAL-1 in [README.md](README.md)), and adds only task sets and a scorer.
 
 **Arms**, on the same model and tasks: (1) one agent; (2) one agent with the *same total token budget* as arm 4; (3) several samples from one agent with a chooser, same budget; (4) coordinator and roles, first as a **throwaway script**. Tokens include prompts and retries. Arm 4 has to beat arms 2 and 3, not arm 1.
 
@@ -436,7 +436,7 @@ No new dependency, service, outbound destination or kind of stored data is neede
 
 | Id | Issue | Files | Done when | Blocked by |
 |---|---|---|---|---|
-| MAG-1 | Task sets, scorer, and arms 1 to 3 | `eval/multiagent/` (task data only) | The arms run on the mock and one local model with the shared runner; budgets match within 5% | #14, #17, shared evaluation runner |
+| MAG-1 | Task sets, scorer, and arms 1 to 3 | `eval/multiagent/` (task data only) | The arms run on the mock and one local model with the shared runner; budgets match within 5% | #14, #17, EVAL-1 |
 | MAG-2 | Throwaway fan-out script, arm 4, and the report | `benchmarks/design/multi-agent/` | Gate 1 results published for each task set, with raw data; the owner decides | MAG-1 |
 
 **Stage 2: case A in the library.** Starts only if arm 4 wins on at least one task set **and** the Projects application exists.

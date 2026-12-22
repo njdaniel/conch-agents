@@ -40,7 +40,7 @@ flowchart TD
 | **1. Now, small changes to approved issues** | Four requests to #11, #13, #16 and #18, before each is built | [CONTRACTS §9](CONTRACTS.md#9-small-requests-to-milestones-1-and-2), IDN-1 | The owner agrees |
 | **2. Beside M1 and M2, no production code** | Test material and threat models; proposals for Conch, posted by the owner | IDN-2, MEM-1, MEM-3, EVAL-1; VOI-1 and IDN-13 | The owner agrees. EVAL-1 and MEM-3 also need #14 |
 | **3. Cheap test of teams** | One agent against a throwaway team script, at the same token budget | MAG-1, MAG-2 | #14, #17, EVAL-1 |
-| **4. First application: Personal** | Reminders and a briefing, then explicit memory | AUT-1 to 6, AUT-11, then MEM-2, 4, 5, 6, 7 | M2 done; the owner starts M4 |
+| **4. First application: Personal** | Reminders and a briefing, then explicit memory | AUT-0 to 6, AUT-11, then MEM-2, 4, 5, 6, 7 | M2 done; the owner starts M4 |
 | **5. Second application: Projects** | CI watch and drafts, then one kind of approved write | AUT-7, 10, 12, then AUT-8, 9, 13 | Step 4 in use |
 | **6. Extract** | Move into the library only what both applications use | AUT-5, AUT-6, IDN-3 to 5, 9; MEM-8 only if Projects also keeps memory | Both applications in use |
 | **7. Teams, if step 3 won** | Delegation inside Projects | MAG-3 to 6 | Steps 3 and 5 |

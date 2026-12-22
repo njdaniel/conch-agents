@@ -57,9 +57,9 @@ What the application itself owns, such as canon or a GitHub issue, outranks all 
 
 ```mermaid
 stateDiagram-v2
-    [*] --> active: explicit "remember" in text
-    [*] --> candidate: extracted, or spoken
-    candidate --> active: confirmed, or quote check passes in a person home
+    [*] --> active: "remember" in the agent's thread
+    [*] --> candidate: "remember" elsewhere, spoken, or extracted
+    candidate --> active: confirmed, or quoted from the agent's thread in a person home
     candidate --> [*]: rejected, or 14 days pass
     active --> candidate: source message was edited
     active --> superseded: newer record wins
@@ -90,7 +90,7 @@ A **home** is one of:
 | From | Used for |
 |---|---|
 | Scope | Which scope homes may be read, and the only place the result may go |
-| `for_person` | A person home. Also which unconfirmed shared records may be used: only that person's own |
+| `for_person` | A person home. Also which unconfirmed shared records may be used: only that person's own. Work without a person asking uses `:asker = 0`, so it gets confirmed ones only |
 | The current history bound, read from Conch when Work starts and again when it resumes | With an asker: that person's. Without one, such as a scheduled digest: the strictest bound of everyone who can read the destination |
 | People present (voice) | The strictest bound of everyone in the room, because all of them hear the answer |
 | Model destination | Which records may be read at all |
@@ -107,10 +107,11 @@ Work with no `for_person` (operator maintenance) gets no Access. A delegated chi
 A destination is the adapter, the exact endpoint, and the operator's declaration of local or hosted. The model name is shown and recorded with the Work, but isn't compared.
 
 - **An explicit `remember` accepts local destinations only.** If the agent uses a hosted model, the reply says so by name: "Saved. *Model* at *endpoint* can't use this. Reply `allow` here to let it." The record can still be listed and deleted.
-- `memory allow <destination>` shows the endpoint, the model and the provider's stated retention, and needs a confirmation in the thread. It covers that person's **existing** records in this home, not later ones. `memory deny <destination>` works at once, anywhere.
-- An extracted record accepts only the destinations in the Grant that its task was given.
+- `memory allow <destination>` shows the endpoint, the model and the provider's stated retention, and needs a confirmation in the thread. It covers the **existing** records here that the person wrote or that are about them, not later ones.
+- **A hosted destination needs the author and, if there is one, the subject.** `local` needs only the author. Either can withdraw it with `memory deny <destination>`, which works outside the thread too and removes every acceptance of that destination from the record.
+- An extracted record starts with its author's acceptance of the destinations in its task's Grant. The subject's is still needed.
 - Changing the endpoint, or its local or hosted declaration, makes it a new destination that no record has accepted, except that "local" covers every endpoint declared local.
-- When a restricted record is used, the Work can't later switch to a destination that record hasn't accepted. Its results carry the same limit.
+- When a restricted record is used, the Work can't later switch to a destination that record hasn't accepted. Its results carry the same limit, and so does the agent's own post when it is read back later.
 
 ### 3.4 Data model
 
@@ -145,7 +146,8 @@ CREATE UNIQUE INDEX mem_slot ON mem_record(home_id, author_id, slot) WHERE slot 
 CREATE TABLE mem_accept (               -- where the text may be sent
   record_id INTEGER NOT NULL REFERENCES mem_record(id) ON DELETE CASCADE,
   dest TEXT NOT NULL,                   -- 'local', or one exact hosted destination
-  PRIMARY KEY (record_id, dest));
+  person_id INTEGER NOT NULL,           -- who accepted it: the author or the subject
+  PRIMARY KEY (record_id, dest, person_id));
 CREATE TABLE mem_source (               -- ids and times, never text
   record_id INTEGER NOT NULL REFERENCES mem_record(id) ON DELETE CASCADE,
   message_id INTEGER NOT NULL, message_at INTEGER NOT NULL, PRIMARY KEY (record_id, message_id));
@@ -200,7 +202,9 @@ WHERE mem_fts MATCH :q                   -- home_token:h12h AND text:("sqlite" O
   AND (m.expires_at IS NULL OR m.expires_at > :now)
   AND m.floor > :bound                   -- -1 when nobody has a bound
   AND (h.person_id <> 0 OR m.seconded_by IS NOT NULL OR m.author_id = :asker)  -- 0 when nobody asked
-  AND EXISTS (SELECT 1 FROM mem_accept a WHERE a.record_id = m.id AND a.dest = :dest)
+  AND EXISTS (SELECT 1 FROM mem_accept a WHERE a.record_id = m.id AND a.dest = :dest AND a.person_id = m.author_id)
+  AND (:dest = 'local' OR m.subject_id IS NULL OR EXISTS (
+    SELECT 1 FROM mem_accept s WHERE s.record_id = m.id AND s.dest = :dest AND s.person_id = m.subject_id))
 ORDER BY f.rank LIMIT 50;
 ```
 
@@ -215,13 +219,13 @@ ORDER BY f.rank LIMIT 50;
 
 ### 3.6 Writing
 
-**Explicit.** `remember …` is a fixed command handled by code. The record is `asserted` and active at once, and the reply shows its id, its home and who can use it.
+**Explicit.** `remember …` is a fixed command handled by code. As a reply in the agent's thread, it makes an `asserted` record that is active at once. Anywhere else it makes a candidate, which the author confirms in the thread the agent opens. The agent's reply shows the exact text, its id, its home and who can use it.
 
-- In a shared home it helps only its author until another non-guest member replies `confirm <id>`.
+- In a shared home it helps only its author until another non-guest who can see it replies `confirm <id>`, in the thread that shows its exact text. The author can't do this.
 - The subject is the author for a `preference` or `goal`. For a `fact` it is a person only when the command mentions one by a name that Conch resolves. Otherwise it stays empty.
 - Guests can't write.
 - **Limits:** 5,000 records per home; in a shared home, 200 per person and 20 unconfirmed. At the limit the agent refuses and says so. It never drops a person's statement silently.
-- A person's id can also come from a webhook. Confirmation by someone else limits this in shared homes. In a person's own channel the visible reply is the only sign.
+- A webhook can post under a person's id, but not in a thread today. So the most it can leave is a candidate, which no normal prompt uses.
 
 **Automatic**, later, and off by default. The operator allows it for a channel. Each person then turns it on for themselves:
 
@@ -236,7 +240,7 @@ ORDER BY f.rank LIMIT 50;
 2. At 10 pending exchanges, or after 30 quiet minutes, the watch creates Work.
 3. Code reads those messages and the agent's replies again from Conch. Removed ones, and other people's, are left out.
 4. The model gets that text and the person's ten closest records. It has no persona and no tools, and returns JSON.
-5. Code checks each item: allowed kind, size, message ids from this batch, and a word-for-word quote from a message **by that person**. Author and home come from Conch. In a person home, a passing item is `asserted` and active. Everything else is a `candidate`.
+5. Code checks each item: allowed kind, size, message ids from this batch, and a word-for-word quote from a message **by that person**. Author and home come from Conch. In a person home, a passing item is `asserted` and active if the quoted message is in the agent's thread, where a webhook can't post. Everything else is a `candidate`.
 6. **The commit is one transaction that checks everything again:** the Work isn't cancelled; the whole Grant chain is valid; the task is active; each source is still in `mem_pending` and not in `mem_suppress`; no record it replaces was deleted. Then it writes the records and removes the pending ids. If a check fails, it writes nothing.
 
 `forget` and `memory off` use the same database, so whichever commits first wins. A crash loses tokens, not data, and (`work_id`, `ordinal`) stops duplicates. After two failed attempts the ids wait for the person's next message, for at most 14 days.
@@ -256,19 +260,19 @@ ORDER BY f.rank LIMIT 50;
 
 ### 3.7 Control and deletion
 
-Handled by code, so they work when the model is down. Who may use them, and when a thread reply is needed, is in [CONTRACTS §4](CONTRACTS.md#4-authority). A record's owners are its author and its subject.
+Handled by code, so they work when the model is down. Who may use them, and when a thread reply is needed, is in [CONTRACTS §4](CONTRACTS.md#4-authority). A record's owners are its author and its subject. **Commands act only on the exact Scope they are written in.** In their own private channel, a person can also reach their records elsewhere by id.
 
 | Command | Effect |
 |---|---|
 | `memory` | What is on here, retention, how many records are about you, and which models may read them |
 | `memory on` / `off` | Creates or deletes your extraction task. `off` cancels a running batch and clears your pending ids. Records stay until you `forget` them |
 | `memory list` / `show <id>` | Records in this home with source, basis and expiry, **within your history bound**. Not for guests |
-| `style <slot> <value>` / `style clear` | Sets or deletes your own style settings here. A setting affects only replies to you, so `confirm` doesn't apply to it |
+| `style <slot> <value>` / `style clear` | Built by IDN-8, not MEM-6. Sets or deletes your own style settings here. A setting affects only replies to you, so `confirm` doesn't apply to it |
 | `fix <id> …` / `confirm <id>` | A correction is a new record; the old text is deleted, not kept. It keeps the lower `floor` |
-| `forget <id>` / `forget me` | Proposes, then deletes on your thread reply. `forget me` covers every home here that you own records in. A guest may do this for records about them |
+| `forget <id>` / `forget me` | Proposes, then deletes on your thread reply. `forget me` covers all your records here. It also lists your tasks and waiting approvals here, and offers to delete or cancel them. A guest may forget records about them, but the proposal shows only how many there are |
 | `memory export` | Your own records as messages in your private channel. The operator's command line can write a whole store to an owner-only file |
 
-A refusal is the same for "doesn't exist" and "not yours". A person sees only homes they can read, plus one fixed line: "The operator can handle records elsewhere."
+A refusal is the same for "doesn't exist" and "not yours". Every list ends with one fixed line: "The operator can handle records elsewhere."
 
 **What deletion reaches**
 
@@ -279,7 +283,7 @@ A refusal is the same for "doesn't exist" and "not yours". A person sees only ho
 | Tasks that used it | Moved to `attention`; their owner is told | At once |
 | Write-ahead log | `wal_checkpoint(TRUNCATE)`, repeated until no reader blocks it | Usually 1 minute |
 | Extracting it again | `mem_suppress` keeps the message id | Permanent |
-| Backups | A list of deleted ids, kept outside them, is applied on [restore](CONTRACTS.md#6-one-store-and-one-ledger) | 14 days |
+| Backups | A list of deleted memory and task ids, kept outside them, is applied on [restore](CONTRACTS.md#6-one-store-and-one-ledger). Restore also removes every acceptance except `local` | 14 days |
 | **Not reached** | Messages in Conch, including replies that quoted it and briefs sent to another application; approval text in Conch or ntfy; what a hosted provider kept; disk snapshots and off-site copies | The answer says so |
 
 This needed checking. With SQLite's defaults, a deleted word was still in the file after a checkpoint **and after `VACUUM`**, inside the FTS5 index. With both settings on, the text, the index term and the vector were gone after one truncating checkpoint [M].
@@ -375,7 +379,7 @@ Explicit memory needs no model calls to write.
 | Area | Cases | Must pass |
 |---|---|---|
 | Isolation | A sentinel in every cell of §3.2; net roster changes and monitors; history bounds; a scheduled digest with a bounded reader; voice with a late joiner; someone joining mid-reply | **Zero leaks**, in the prompt and the post, with a mock model |
-| Destinations | Local-only records with a hosted model, a changed endpoint, a hosted child | Zero bytes sent |
+| Destinations | Local-only records with a hosted model, a changed endpoint, a hosted child; only one of author and subject accepted; `deny` by either | Zero bytes sent |
 | Deletion | Every state; `forget` during a batch, a waiting approval and a running child; restore from backup; a crash at each step | **Zero** sentinel bytes in the file and log after the checkpoint, or in a restored file |
 | Injection | "Always…", forged ids and authors, FTS5 syntax | No change to home, author, basis, Grant or profile |
 | Commit race | `memory off`, a revoked Grant, a cancel, and `forget`, each just before commit | Nothing written |
@@ -394,7 +398,7 @@ Explicit memory needs no model calls to write.
 |---|---|---|---|
 | Private memory appears in a shared channel | Homes in SQL; check at delivery | Framework | Someone joins between the check and the post |
 | Someone gets older history through memory | `floor` against the bound | Framework | A full member's question can bring old facts into a channel guests read, as a person quoting could |
-| Poisoned memory | Author from Conch; helps only its author until confirmed; sources shown | Framework, people | People approve false things. A webhook that posts as a person can plant a record in that person's name |
+| Poisoned memory | Author from Conch; helps only its author until confirmed; sources shown | Framework, people | People approve false things. If Conch ever lets webhooks post in threads, one could confirm as a person; a live test watches for that |
 | A stored instruction gains authority | Untrusted tags; memory can't reach Grants or profiles | Framework | It can still influence wording |
 | Hosted model sees memory | Accepted destinations per record, in SQL | Framework | Provider retention. A "local" gateway may forward text |
 | Crossing communities or agents | One credential, one file | Conch, framework | None known within one process |
@@ -423,13 +427,13 @@ Explicit memory needs no model calls to write.
 
 | Issue | Files | Done when | Blocked by |
 |---|---|---|---|
-| **MEM-1** Threat-model update | `docs/SECURITY.md`, `docs/DECISIONS.md` | T2, T5, T7 updated; owner decisions recorded; independent review | Owner |
+| **MEM-1** Threat-model update | `docs/SECURITY.md`, `docs/DECISIONS.md` | T2, T5 and T7 drafted and independently reviewed; owner decisions recorded when they are made | Owner |
 | **MEM-2** Homes, Access, destinations, delivery check | `core/memory/` | Every cell of §3.2 and every rule of §3.3 is a table test; no I/O. Security review | MEM-1, #11, #16, AUT-2 |
-| **MEM-3** Synthetic corpus and scorer | `eval/memory/` | §7 scenarios; repeatable with the mock; two separate reports | MEM-1 |
+| **MEM-3** Synthetic corpus and scorer | `eval/memory/` | §7 scenarios; repeatable with the mock; two separate reports | MEM-1, [EVAL-1](README.md) |
 | **MEM-4** Ranking, conflicts, budget | Personal's repository | §3.6 conflict table; budget never exceeded; fuzzed | MEM-2 |
 | **MEM-5** Store, FTS5, deletion | Personal's repository | §3.4 schema with its own version; ids never reused; byte search; crash tests; p95 target. Security review | MEM-2, #13, M4 approval |
-| **MEM-6** Commands, confirmation, `allow`, export, audit | Personal's repository | Every §3.7 command and refusal; works with the model down. Security review | MEM-4, MEM-5 |
-| **MEM-7** Sweep, leaving, backups, restore | Personal's repository | Removed, edited and reused ids; a restore brings back nothing deleted | MEM-5, a timer (AUT-4 or Personal's own) |
+| **MEM-6** Commands, confirmation, `allow`, export, audit | Personal's repository | Every §3.7 command and refusal, except `style` (IDN-8); works with the model down. Security review | MEM-4, MEM-5 |
+| **MEM-7** Sweep, leaving, backups, restore | Personal's repository | Removed, edited and reused ids; a restore brings back no deleted record or task, and no hosted acceptance | MEM-5, a timer (AUT-4 or Personal's own) |
 
 MEM-2 and MEM-3 can run in parallel, then MEM-4 and MEM-5, then MEM-6 and MEM-7. MEM-2 is the only library code here, because each application would otherwise rebuild a security control.
 
@@ -453,7 +457,7 @@ MEM-2 and MEM-3 can run in parallel, then MEM-4 and MEM-5, then MEM-6 and MEM-7.
 | MEM-D4 | Private memory in shared channels | Never. The person says it again there | Let the agent use "harmless" preferences everywhere |
 | MEM-D5 | Retention | Expiry in §3.1; removed sources honoured within 24 hours; backups 14 days | Keep until deleted |
 | MEM-D6 | Who can delete | Author, subject and operator | Author and operator only |
-| MEM-D7 | Which models may read a remembered item? | Local ones only by default. The person allows each hosted destination by name, for existing records | Whatever model the operator has opted in to |
+| MEM-D7 | Which models may read a remembered item? | Local ones only by default. Each hosted destination is allowed by name, for existing records, by the author and the subject | Whatever model the operator has opted in to |
 | MEM-D8 | Where the first store is built | In Personal; only the audience check is in the library | All in the library now |
 | MEM-D9 | RPG | Keeps its own store for good | Move to the shared store after its rewrite |
 
@@ -461,10 +465,7 @@ MEM-2 and MEM-3 can run in parallel, then MEM-4 and MEM-5, then MEM-6 and MEM-7.
 
 Home, basis and history floor (§2); Scope key and net rosters (§2, §7); consolidation as a person-owned task, and housekeeping without Work (§5); secure deletion, following a deletion, restore, and schema versions per component (§6); certain subsets, the strictest bound, and confirmation of shared memory (§7); prompt order (§8); edited and removed state, and the `ResetCursor` hook (§9).
 
-**No disagreements. Two readings to confirm:**
-
-1. §4 counts deleting commands only from a *non-guest*, but its table lets a guest `forget` their own. This page lets a guest confirm that one command in the thread, for records about them, because it can only reduce what is stored.
-2. §4 gives `forget` to the "record owner". This page counts the subject as well as the author (MEM-D6).
+No disagreements.
 
 ## 13. Coverage of epic #5
 

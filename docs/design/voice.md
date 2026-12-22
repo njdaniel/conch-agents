@@ -9,7 +9,7 @@ Labels: **[M]** measured by us, **[P]** published, **[E]** estimated.
 - **Use a pipeline: streaming speech-to-text, then the existing text agent, then streaming speech.** Fall back to text where the speaker agreed to it.
 - **Start with push-to-talk.** Conch already uses it, and releasing the key marks the end of a turn more reliably than a model can.
 - **No cgo is needed.** Media can run in the one Go process. The only extra process is a local speech server that the operator runs, as they already run Ollama.
-- **The latency goals are only partly feasible.** A median under 800 ms is realistic with everything local on the RTX 4090, an 8B model and a prompt of at most 2,500 tokens. Even that has only about 40 ms to spare. It isn't realistic at p95, on the CPU server or with a hosted model. 400 ms is not a target.
+- **The latency goals are only partly feasible.** A median under 800 ms is realistic with everything local on the RTX 4090, an 8B model and a prompt of at most 2,500 tokens. Even that has only 37 ms to spare. It isn't realistic at p95, on the CPU server or with a hosted model. 400 ms is not a target.
 - **Conch blocks this today.** It refuses agents in voice, and its two plans for agent voice disagree about consent (§2.3).
 
 ## 2. What is needed, and what exists
@@ -37,7 +37,7 @@ No application needs this now. RPG or Personal should be the first real consumer
 | Private calls and DMs | Agents refused (ADR-017) | "Private conversation" means a private channel with one person |
 | Recording | "Audio is not recorded" (ADR-004) | No recording feature here |
 
-`conch-voice` is a Rust client for people: AGPL, tied to audio devices and a talk key. We neither copy nor drive it. Its measurements are useful: a talk press reaches a listener in 14–80 ms, and the path itself takes 32–87 ms on loopback [P: Conch].
+`conch-voice` is a Rust client for people: AGPL, tied to audio devices and a talk key. We neither copy nor drive it. By its measurements, a talk press reaches a listener in 14–80 ms, and the path itself takes 32–87 ms on loopback [P: Conch].
 
 ### 2.3 What an agent needs from Conch
 
@@ -119,12 +119,12 @@ The controller does no I/O. The speaker never sends more than one frame ahead, s
 | Opus encode, 20 ms mono at 32 kbit/s | 81–90 µs, 0.45% of a core |
 | Opus decode of those packets | 17–26 µs, 0.13% of a core per speaker |
 
-Ryzen 7 7700X, one core, on a busy machine. Method and raw results are in [benchmarks/design/voice](../../benchmarks/design/voice/README.md). The signal was generated and produced CELT packets only; SILK and hybrid packets, which real clients may send, are not measured. The clients never connected to a LiveKit server.
+Ryzen 7 7700X, one core, on a busy machine. Method and raw results are in [benchmarks/design/voice](../../benchmarks/design/voice/README.md). Only CELT packets were measured; real clients may also send SILK and hybrid ones. The clients never connected to a LiveKit server.
 
 **The smallest honest exception has two parts:**
 
 1. **New Go dependencies**, in a separate Go module, `voice/`. A text agent never downloads or links them.
-2. **One speech server, run by the operator on loopback.** The practical runtimes for these models are native code (ggml or ONNX). It has the same status as Ollama (CONTRACTS §1). If it stops, text still works.
+2. **One speech server, run by the operator on loopback.** Practical runtimes for these models are native code. It has the same status as Ollama (CONTRACTS §1). If it stops, text still works.
 
 ADR-023 wants `conch-bots`' media client in its own process. If conch#2937 requires that here too, `voice/` can become a child process that holds only the LiveKit token.
 
@@ -165,7 +165,7 @@ All three have mocks.
 6. The prompt is built within CONTRACTS §5's limits. An earlier Turn enters it only if everyone now present was there, and only if its destinations allow this model.
 7. The reply streams from the model and is cut into clauses. Each is cleaned before synthesis: no markup, links or control characters. A clause that fails is dropped and ends the turn.
 8. Membership and presence are checked again. If someone joined and the prompt held earlier Turns, the reply is dropped. Otherwise the speech **Action** is recorded as `started`, and the first clause plays while the rest is still being written.
-9. The agent reports speech start and stop to `conchd`. `End` and `Finish` record the result. A reply that was cut short enters the conversation's history only up to what was played.
+9. The agent reports speech start and stop to `conchd`. `End` and `Finish` record the result. The agent's own answers, spoken or posted, keep the destination limits of the Work that made them. A reply that was cut short enters the conversation's history only up to what was played.
 
 **How a turn maps to Work.** The kind and key are in CONTRACTS §3.
 
@@ -175,7 +175,7 @@ All three have mocks.
 | Turn number | Counts up within the session, once per accepted turn |
 | Scope | The voice room's channel and audience |
 | `for_person` | The speaker's PersonRef, from the track identity |
-| Deadline | 30 s after the end of the turn |
+| Deadline | 30 s after its Work starts running |
 | Grant | The operator's voice Grant: read tools at most |
 
 A turn that has to wait stays in memory in the controller. It becomes Work only when it can start, so a turn that waited too long writes nothing.
@@ -241,7 +241,7 @@ The gates run in order. The first "no" wins, and none calls a model:
 
 **Several agents.** This follows [multi-agent.md §3.11](multi-agent.md#311-voice-with-several-agents). One application has one spoken output, so its roles can't overlap; an interruption cancels the speaker's Work and its children. Across applications, the operator invites one speaking agent per room and others answer in text. An agent's speech never creates a Turn.
 
-**The model.** CONTRACTS §5 has one model gate per process, with voice first. Voice may cancel a background call, but it waits for a message reply already running: 400 tokens take about 2.8 s on an 8B model [E]. Two applications can't see each other's queue. Ollama may also serve one request at a time, so another program's call can hold up a turn. The latency promise assumes the model is free.
+**The model.** CONTRACTS §5 has one model gate per process, with voice first. Voice may cancel a background call; that call is charged, runs once more and can't be interrupted again. Voice waits for a message reply already running: 400 tokens take about 2.8 s on an 8B model [E]. Another application's queue is invisible, and Ollama may serve one request at a time, so its call can hold up a turn. The latency promise assumes the model is free.
 
 **Why not let a model decide when to speak?** Two 2026 benchmarks test this. On [MultiTalkBench](https://neurips.cc/media/neurips-2026/Slides/139602.pdf), the best speech model scored 13.15 against 68.74 for people [P]. [Duplex-MPE](https://arxiv.org/abs/2609.31948) found that systems which speak often tend to answer wrongly or fail to stay silent [P].
 
@@ -319,7 +319,7 @@ The gates run in order. The first "no" wins, and none calls a model:
 | [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) | Apache-2.0 | Active | CPU recognition, and second source. Needs 1.13.4 or later for Nemotron ([note](https://openwhispr.com/blog/local-streaming-speech-to-text)) |
 | [Pocket TTS](https://github.com/kyutai-labs/pocket-tts) v4.0.1 | MIT code | Active | **Use** for CPU synthesis; has a native binary |
 | [Smart Turn v3](https://huggingface.co/pipecat-ai/smart-turn-v3) | BSD-2 | Active | Later. 94.3% accurate in English, 13–95 ms on CPU [P: [Daily](https://www.daily.co/blog/announcing-smart-turn-v3-with-cpu-inference-in-just-12ms/)]. Needs an ONNX runtime |
-| [whisper.cpp](https://github.com/ggml-org/whisper.cpp) | MIT | Active | Reject for live use: Whisper works on whole segments. Useful as a test judge |
+| [whisper.cpp](https://github.com/ggml-org/whisper.cpp) | MIT | Active | Reject for live use: Whisper works on whole segments |
 
 ### Models and voices
 
@@ -357,16 +357,16 @@ The licence of a *voice* can differ from that of its model.
 | Up through LiveKit, mute event | 40 [P1] | 40 | 40 | 40 |
 | Final transcript | 45 [P2] | 45 | 45 | 45 |
 | Gates | 1 [E] | 1 | 1 | 1 |
-| Four commits to disk | 12 [E0] | 12 | 12 | 12 |
+| Four commits to disk | 16 [E0] | 16 | 16 | 16 |
 | Membership, checked twice | 10 [E1] | 10 | 10 | 10 |
 | Model's first token | 148 [E2] | 310 [E2] | 230 [E2] | 515 [E2] |
 | Rest of the first clause, 15 tokens | 106 [E2] | 106 | 178 [E2] | 178 |
 | First audio of the clause | 45 [E3] | 45 | 45 | 45 |
 | Encode and pace | 20 [E] | 20 | 20 | 20 |
 | Down, listener's jitter buffer, playback | 70 [E5] | 70 | 70 | 70 |
-| **Total, push-to-talk** | **597** | **759** | **751** | **1,036** |
-| With GPU contention, +100 [E] | 697 | 859 | 851 | 1,136 |
-| Open microphone: tail becomes 215 | 712 | 874 | 866 | 1,151 |
+| **Total, push-to-talk** | **601** | **763** | **755** | **1,040** |
+| With GPU contention, +100 [E] | 701 | 863 | 855 | 1,140 |
+| Open microphone: tail becomes 215 | 716 | 878 | 870 | 1,155 |
 
 **Other setups.** Only the stages that differ from the table are shown:
 
@@ -378,9 +378,9 @@ The licence of a *voice* can differ from that of its model.
 | Rest of the clause | 150 [E] | 150 | 150 |
 | First audio | 45 | 500–860 [E4] | 100–335 [P3] |
 | Down | 70 | 70 | 100 [E] |
-| **Total, push-to-talk** | **868–1,093** | **1,428–2,013** | **1,028–1,738** |
+| **Total, push-to-talk** | **872–1,097** | **1,432–2,017** | **1,032–1,742** |
 
-- **E0** autonomy.md measured 9.1 ms p50 and 24.9 ms p99 for *three* synced transactions on NVMe. Before the first sound, voice needs four: start, next, propose and begin. A small server's disk may be slower.
+- **E0** autonomy.md measured 12.0 ms p50 and 26.2 ms p99 for *three* synced transactions on NVMe. Voice needs four before the first sound: start, next, propose and begin. A small server's disk may be slower.
 - **E1** Two requests to `conchd` on the same machine at 5 ms each. Not measured.
 - **P1** Conch's measurements and defaults ([conch-voice §3, §13](https://github.com/njdaniel/conch/blob/90e9dde220b517eb9ecb58e323320be0ae1c2399/docs/design/conch-voice.md)), on loopback, so a floor.
 - **P2** [Softcery](https://softcery.com/lab/hosting-nemotron-asr-streaming-on-a-cpu): 45 ms to finalize with 80 or 160 ms chunks. Its server is a Ryzen 7500F; some of its runs used an M2. A 4090 computes a 160 ms chunk in [2.3 ms](https://github.com/NVIDIA/NeMo-Speech.cpp/blob/main/BENCHMARK.md).
@@ -395,9 +395,9 @@ The licence of a *voice* can differ from that of its model.
 
 | Goal | Answer |
 |---|---|
-| Under 800 ms | **At the median only,** all local on the 4090, with push-to-talk, an 8B model that is free, and at most 2,500 prompt tokens, 300 of them memory. The margin is 41 ms at 2,500 tokens, so contention breaks it. A 14B model would need prompts near 1,000 tokens. **No** for the CPU server or any hosted LLM at these speeds |
+| Under 800 ms | **At the median only,** all local on the 4090, with push-to-talk, an 8B model that is free, and at most 2,500 prompt tokens, 300 of them memory. The margin is 37 ms at 2,500 tokens, so contention breaks it. A 14B model would need prompts near 1,000 tokens. **No** for the CPU server or any hosted LLM at these speeds |
 | Under 800 ms at p95 | **Not expected.** The one end-to-end study we found with percentiles reports [1,392 ms p50 and 3,384 ms p95](https://huggingface.co/blog/dvalle08/voice-agent-latency-playbook), over 23 simple turns [P] |
-| Under 400 ms | **Not a target.** With a cached prompt (60), an 8-token clause (57) and streamed synthesis (10), the total is 425 [E]. 170 ms of that is the release tail and playback, outside our control |
+| Under 400 ms | **Not a target.** With a cached prompt (60), an 8-token clause (57) and streamed synthesis (10), the total is 429 [E]. 170 ms of that is the release tail and playback, outside our control |
 | Silence within 200 ms of interruption | **Yes with a talk key:** 40 event + 5 cancel + 20 frame + 10 network + 40 buffer = **115 ms** [E]. Conch's buffer can reach 200 ms, giving 275 at worst. **Marginal with an open microphone:** 215 to silence, 155 to a lowered voice |
 
 ### 6.2 Workstation: sharing the 4090
@@ -410,7 +410,6 @@ The licence of a *voice* can differ from that of its model.
 | Left for the chat model and its context | **about 17 GB** [E] |
 
 - An 8B or 14B model in Q4 fits. A 27B model doesn't fit beside GPU speech (CONTRACTS §10). Speech then runs on the CPU, which adds roughly 200 ms [E].
-- A long generation by another program can delay speech, and we can't control that.
 - Voice must use the chat model already loaded. Loading a second one would evict it.
 
 ### 6.3 CPU server: 4 vCPU, 8 GB
@@ -445,10 +444,10 @@ Three result sets, stored apart and never merged: **mock** (scripted, runs in CI
 | Transcription | Word error rate per speaker | Within 2 points of the published figure on clean speech |
 | Self-reply | Agent answers its own echo | 0 |
 | Network | Above at 0, 1, 5 and 10% loss, and 0–60 ms jitter | Works at 5%; asks for a repeat past the §3.6 limit |
-| Load | 1, 3 and 5 people, with a text generation running | No turn over 3 s; Conch's voice-token p95 within 10% |
+| Load | 1, 3 and 5 people, with a text generation running | No turn over 4 s; Conch's voice-token p95 within 10% |
 
 - **Method:** at least 200 turns per cell for p95 and 1,000 for p99, after a warm-up. Both ends are on one clock.
-- **Sizing runs (VOI-10):** the owner's 4090 with and without the chat model busy; a rented 4 vCPU, 8 GB server; one hosted stack. Repeat on three days.
+- **Sizing runs (VOI-10):** the owner's 4090 with and without the chat model busy; a rented 4 vCPU, 8 GB server; one hosted stack; on three days.
 - **Fixtures:** scripts we write, spoken by allowed synthetic voices, one file per person, mixed by the harness. For real speech, [LibriSpeech](https://www.openslr.org/12/) for accuracy and the [AMI meeting corpus](https://groups.inf.ed.ac.uk/ami/corpus/) for groups; confirm their licences before use. **No real Conch conversation is ever used.**
 - **Group scripts:** overlap, side talk, name mentioned but not addressed, quoted name, late joiner, one person declining, two agents, a person answering first.
 - **Listening test:** 12 or more consenting raters score 30 clips from 1 to 5 for naturalness and intelligibility, blind, with a hidden reference. They also rate whether the agent spoke when it should, using identity.md's rubric. Pass: 3.5 mean on each, 95% interval reported.
@@ -487,7 +486,7 @@ Every row needs a negative test before its phase ships. An independent security 
 |---|---|---|
 | #5 Memory | At most 300 tokens per turn | Turns with speaker, presence and destinations; candidates only |
 | #7 Identity | A voice description; pace and reply length as style settings | The allowed voice list |
-| #8 Autonomy | AUT-2, AUT-3 and AUT-7 (Work, Grant, store, tools); AUT-6 (`Post`) for text answers | Turns as Work; audio seconds for the ledger |
+| #8 Autonomy | AUT-2, AUT-3, AUT-4 and AUT-7 (Work, Grant, store, model gate, tools); AUT-6 (`Post`) for text answers | Turns as Work; audio seconds for the ledger |
 | #9 Multi-agent | One speaking agent per room; destinations that bind children | One output that takes one speaker's text, and cancels its Work |
 
 **On Conch, in order:** the voice freeze lifted (conch#2641); consent settled in conch#2937; Permissions v2 B4 built; ear rooms, muted playback and consent controls built in each client that may be used to talk to an agent. Conch's own process and owner approval apply to each.
@@ -513,7 +512,7 @@ Every row needs a negative test before its phase ships. An independent security 
 | **VOI-1** | Consent proposal for conch#2937 | Text only, posted by the owner | Conflict, three options, both-rooms rule, muted playback and sentinel test stated; owner's choice recorded | Owner's go-ahead |
 | **VOI-2** | Turn controller | `voice/turn/` | Every state and gate tested with a fake clock, presence rule included; no I/O | Consumer, A2 |
 | **VOI-3** | Interfaces, voice list, mocks | `voice/speech/`, `voice/mock/` | Refuses unlisted and non-commercial voices; mocks can stall, fail and reorder; **each listed voice's synthetic-audio marking checked, before and after Opus** | Consumer, A5 |
-| **VOI-4** | Simulator and synthetic fixtures | `voice/sim/` | §7 metrics from scripted rooms, offline; mock results labelled | VOI-2, VOI-3 |
+| **VOI-4** | Simulator and synthetic fixtures | `voice/sim/` | §7 metrics from scripted rooms, offline; mock results labelled | VOI-2, VOI-3, [EVAL-1](README.md) |
 | **VOI-5** | Opus, resampling, jitter buffer | `voice/audio/` | Correct on official test vectors, browser and Rust client packets; fuzzed; builds without cgo | Consumer, VOI-D4 |
 | **VOI-6** | Streaming model output | `provider/` | Clauses can be cancelled; size and time limits hold | Consumer, A8 |
 | **VOI-7** | NeMo-Speech.cpp adapter | `voice/nemo/` | Offline protocol tests; optional live run; outage handled | VOI-3 |
@@ -521,7 +520,7 @@ Every row needs a negative test before its phase ships. An independent security 
 | **VOI-9** | LiveKit media client | `voice/livekit/` | On a disposable LiveKit with test tokens: join, speak, hear, mute, reconnect, room deleted, wrong identity | VOI-5 |
 | **VOI-10** | Sizing measurements | `docs/benchmarks/` | §7 table filled for all three setups, with both models and prompt sizes | VOI-4, VOI-6 to 9 |
 | **VOI-11** | Speak only, on Conch | `voice/conch/`, example | Reply spoken once and reported; proven unable to receive; marking question answered | VOI-3, VOI-9, VOI-10, AUT-3, Conch B4 |
-| **VOI-12** | Ask mode, with turns as Work | `voice/`, example | All §8 tests for listening pass, the sentinel test included | VOI-11, AUT-2, AUT-3, AUT-7, Conch ear rooms and clients |
+| **VOI-12** | Ask mode, with turns as Work | `voice/`, example | All §8 tests for listening pass, the sentinel test included | VOI-11, AUT-2, AUT-3, AUT-4, AUT-7, Conch ear rooms and clients |
 | **VOI-14** | Open microphone and several people | `voice/turn/` | §7 thresholds met on group scripts; sentinel test passes with playback on | VOI-12 in use |
 
 - **Do now:** VOI-1 only. It costs a page of text, and Conch's B4 may be designed before we need it.
@@ -538,7 +537,7 @@ Every row needs a negative test before its phase ships. An independent security 
 | **VOI-D3** | How Conch enforces consent to listen | Ear room per agent, with speech also going to the channel room and playback muted; settle it in conch#2937 | Permissions v2 A4: agents hear everyone, disclosed only |
 | **VOI-D4** | New Go dependencies | `livekit/server-sdk-go` and `pion/opus`, in a separate `voice/` module | Pion only, with our own signalling |
 | **VOI-D5** | First listening mode | Push-to-talk to the agent | Open microphone with name detection |
-| **VOI-D6** | Latency promise | p50 under 800 ms only on the 4090, all local, push-to-talk, 8B, at most 2,500 prompt tokens. Publish it after VOI-10 confirms it. Drop 400 ms | Keep both goals everywhere, and miss them |
+| **VOI-D6** | Latency promise | p50 under 800 ms only on the 4090, all local, push-to-talk, 8B, at most 2,500 prompt tokens. Publish it after VOI-10. Drop 400 ms | Keep both goals everywhere, and miss them |
 | **VOI-D7** | Default models | Nemotron for recognition; MagpieTTS on GPU, Pocket (no cloning) on CPU | Kokoro for synthesis |
 | **VOI-D8** | Voices | Fixed licensed list, no cloning, no named real people | Allow consented custom voices, with proof |
 | **VOI-D9** | Hosted speech, or a hosted model reading transcripts | Off. Opt-in per destination by the operator, and per person by each speaker | Never |

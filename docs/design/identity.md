@@ -430,7 +430,7 @@ G3's size: with 10% of pairs disagreeing, 500 pairs give about ±2.8 points [E: 
 | **IDN-4** Persona, reminder, size limits | `profile/render.go` | Golden output; hard limits; no per-person bytes in the persona | IDN-3, #16 |
 | **IDN-5** Requests and effective report | `profile/requests.go`, disclosure command | Every escalation case in §7.3 against the real dispatcher; unknown capability refused | IDN-3, #18, AUT-2, AUT-7 |
 | **IDN-8** Style settings | `profile/override.go` | §3.5 matrix as a table test; isolation test | IDN-4, MEM-8 |
-| **IDN-9** Real-model evaluation | `docs/benchmarks/persona.md` | §7 run on one small and one larger local model; reminder kept or dropped on the evidence | IDN-2, IDN-4, #17 |
+| **IDN-9** Real-model evaluation | `docs/benchmarks/persona.md` | §7 run on one small and one larger local model; reminder kept or dropped on the evidence | IDN-2, IDN-4, EVAL-1, #17 |
 | **IDN-10** Labelled voices | `profile/label.go` | Spoofing and collision tests | IDN-4, RPG's Go rewrite |
 | **IDN-12** NPC adapter | In conch-rpg | Audience tests; canon unchanged | IDN-10, RPG's own process |
 | **IDN-13** Agent card text | A comment for conch#3207 | The owner approves the text before it is posted | IDN-D5 |
@@ -461,7 +461,7 @@ IDN-1, IDN-3, IDN-5 and IDN-10 need an independent security review.
 
 ProfileRef with a hash, and on Work (§2). Requests only narrow, and are checked again at action time (§4). Roles and voices on one principal (§4). Prompt order, with the request in its own tag (§8). Memory keyed by AgentRef (§2, #5).
 
-**No disagreement.** One thing for #8 to match: autonomy's sketch is `Narrow(want Grant)`. It also needs a form that takes profile `Requests`, so that a profile never has to be turned into a Grant.
+**No disagreement.** Autonomy's `NarrowTo(Requests)` takes a profile's requests directly, so a profile never has to be turned into a Grant.
 
 ## 13. Coverage of epic #7
 

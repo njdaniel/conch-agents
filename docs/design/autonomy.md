@@ -56,7 +56,9 @@ Kinds, keys and restart rules are in [CONTRACTS §3](CONTRACTS.md#3-origins-dead
 | `parent_id`, `root_id`, `depth` | Lineage. `parent_id` is empty for a root, and for work delegated by another application |
 | `grant_id` | What it may do (§3.4) |
 | `profile_ref` | Profile id, revision and hash it started with |
-| `deadline` | Limits running and waiting for children. Never later than the parent's. **Not** applied while waiting for approval |
+| `start_by` | Latest start while `queued`: the trigger age limit for a message, the due time plus grace for a task |
+| `deadline` | Set when Work starts running, and again for attempt 2. Limits running and waiting for children, never later than the parent's. **Not** applied while waiting for approval |
+| `send_to` | Where content made by this Work may be sent: its final list of model destinations |
 | `budget` | Most tokens, model calls, tool calls and actions |
 | `next_seq` | The next number for an Action or a child. It only goes up, across attempts |
 | `state`, `reason`, `wait_for` | Below. `reason` is a closed list of codes; `wait_for` is `approval` or `children` |
@@ -65,12 +67,14 @@ Kinds, keys and restart rules are in [CONTRACTS §3](CONTRACTS.md#3-origins-dead
 
 The memory ids that Work, Actions and tasks used are kept in `used_memories`.
 
+**The agent's own posts** are looked up by message id: Action, then Work, then `send_to`. Context building leaves out any that the model being called may not receive. If the row has expired, the post counts as local only.
+
 ```mermaid
 stateDiagram-v2
     [*] --> queued: origin claimed
     queued --> running
     queued --> cancelled
-    queued --> failed: too late
+    queued --> dropped: start_by passed
     running --> waiting: approval or children
     waiting --> running: approved, or children finished
     waiting --> failed: denied, expired or children failed
@@ -93,13 +97,12 @@ stateDiagram-v2
 | # | The interrupted Work has | Action becomes | Work becomes |
 |---|---|---|---|
 | 1 | An Action `started` | `unknown`. Its other unfinished Actions: `cancelled` | `unknown` |
-| 2 | An Action `requesting` (no approval id came back) | `cancelled` | `failed` |
-| 3 | An Action `awaiting` or `approved` | Unchanged; the approval is checked again | `waiting` |
-| 4 | Actions, all `succeeded` | Unchanged | `done`, reason `interrupted` |
-| 5 | Some `succeeded`, others ended or never started | Those not started: `cancelled` | `failed`. Never run again |
-| 6 | No side effect, including Work waiting for children | Any `ready`: `cancelled` | By Origin, as in CONTRACTS §3 |
-
-Row 5 isn't in CONTRACTS, which doesn't cover mixed results. It follows the same rule: an effect that happened isn't repeated.
+| 2 | An Action `denied` or `expired` | Its other unfinished Actions: `cancelled` | `failed`. Never run again |
+| 3 | An Action `requesting` (no approval id came back) | `cancelled`, and so are others not started | `failed` |
+| 4 | An Action `awaiting` or `approved` | Unchanged; the approval is checked again | `waiting` |
+| 5 | Actions, all `succeeded` | Unchanged | `done`, reason `interrupted` |
+| 6 | Some `succeeded`, others ended or never started | Those not started: `cancelled` | `failed`. Never run again |
+| 7 | No side effect, including Work waiting for children | Any `ready`: `cancelled` | By Origin, as in CONTRACTS §3 |
 
 **Relation to #13 and #18.** The `claims` table and `State` interface stay as approved. `WorkStore` is a second, optional interface on the same file. For a message, `StartWork` inserts the claim and the Work in one transaction.
 
@@ -148,7 +151,8 @@ CREATE TABLE work (
   grant_id TEXT NOT NULL REFERENCES grants(id), profile_ref TEXT,
   budget TEXT NOT NULL, next_seq INTEGER NOT NULL DEFAULT 1,
   state TEXT NOT NULL, reason TEXT, wait_for TEXT, attempt INTEGER NOT NULL DEFAULT 1,
-  deadline INTEGER NOT NULL, cancel_at INTEGER,
+  send_to TEXT NOT NULL,                  -- final list of model destinations
+  start_by INTEGER NOT NULL, deadline INTEGER, cancel_at INTEGER,
   created_at INTEGER NOT NULL, started_at INTEGER, finished_at INTEGER,
   UNIQUE (channel_id, scope, origin_kind, origin_key));
 
@@ -193,6 +197,7 @@ CREATE TABLE used_memories (
 
 ```go
 func (g Grant) Narrow(want Grant) Grant      // never returns more than g
+func (g Grant) NarrowTo(r Requests) Grant    // profile requests; never returns more than g
 func (g Grant) Allows(a ActionRequest) error // closed error codes
 
 type WorkStore interface {
@@ -210,7 +215,7 @@ type WorkStore interface {
 
 What creates a root Grant, and what can't, is in [CONTRACTS §4](CONTRACTS.md#4-authority). Checks run in this order for every Action:
 
-1. **Ask Conch** whether `for_person` is still a member, and read the trigger message, if there is one, again. For a private destination, its members must be exactly that person and the agent.
+1. **Ask Conch** whether `for_person` is still a member, and read the trigger message, if there is one, again. For a private destination, its members must be exactly that person and the agent. Otherwise nothing is posted, the Work is `dropped` and the task goes to `attention`.
 2. **`Begin`, in one transaction:** every Grant in the chain is live and has uses left; operator config and the current profile still allow the tool; the approval matches; nothing was cancelled; the state allows it.
 
 If Conch doesn't answer, the Action waits and tries again within its time limit. It isn't treated as a refusal, and it doesn't run.
@@ -219,7 +224,7 @@ If Conch doesn't answer, the Action waits and tries again within its time limit.
 
 One goroutine reads the earliest `next_due` and sleeps until then, or for 60 s if that is sooner. The cap handles a suspended laptop and a changed clock. When a schedule is due, one transaction inserts `queued` Work and moves `next_due` forward. If the clock goes back, the unique Origin prevents a second firing. The same loop polls approvals and does [housekeeping](CONTRACTS.md#5-one-pipeline).
 
-**The model gate** is one priority queue in front of the provider, with one slot by default. Its order is in CONTRACTS §5. Voice, delegation and memory use this gate and don't build their own. Background Work also has its own lane: one at a time on the CPU server, two on the workstation.
+**The model gate** is one priority queue in front of the provider, with one slot by default. Its order is in CONTRACTS §5. Voice, delegation and memory use this gate and don't build their own. A background call cancelled for voice is charged, runs once more in the same Work, and can't be interrupted again. Background Work also has its own lane: one at a time on the CPU server, two on the workstation.
 
 **A watch** is a code-only read. Before **each** poll it checks the task's state, its Grant chain, operator config and its owner's membership, and charges one tool read. It updates `cursor`, `alerts` and `next_due`, and creates `event` Work only when something changed. A quiet 5-minute watch would otherwise write 288 rows a day.
 
@@ -333,7 +338,9 @@ So approval protects against model mistakes and injection, **not** against a com
 
 Commands: `tasks`, `task`, `history`, `confirm`, `change`, `pause`, `resume`, `run`, `stop`, `stop all` and `delete`. None calls a model. [CONTRACTS §4](CONTRACTS.md#4-authority) says who may use them, and which need a thread reply. `stop all` covers what that person may stop.
 
-- `stop` and `pause` are recognised when read, before the lane.
+- **"Here" is the exact Scope** the command was written in, for lists, history and actions. The exceptions are in CONTRACTS §4.
+- `stop` and `pause` are recognised when read, before the lane. Outside a thread, a webhook posting as a person can't be told apart from them, so there it can do that much and no more.
+- **After a restore,** `resume` posts a fresh proposal, and the confirmed reply creates a new Grant. The old one stays revoked.
 - Every task is listed with its owner, schedule, tier, tools, destination and budget used. There are no hidden ones.
 - `stop` is saved first. Then the context and all children are cancelled. A call already sent can't be recalled, and the answer says so.
 - Every task expires, after 90 days by default, with a notice a week before.
@@ -440,9 +447,15 @@ At 50 Work a day and about 1.5 KB each with Actions, 90 days is about 7 MB [E]. 
 | Recurrence | Table tests in 8 zones, a 20-year simulation, comparison with a separate RRULE implementation | Every case |
 | Recovery | **One test for each row of the §3.2 table and each Origin in CONTRACTS §3**, then 1,000 seeded kills at every write, against a fake service that counts calls | 0 repeated effects; attempt 2 never reuses a number |
 | Time | Fake clock: jumps both ways, suspend, 30 days off | At most one late run per task |
+| Queue limits | Restart at 07:10 for a 07:00 briefing; five briefings due at once in a lane of one | All run within grace, each with a full deadline |
+| Voice first | Voice cancels a background call twice | Charged, one rerun, the second cancel has no effect |
+| Model destinations | A local-only answer, then a hosted question in the same thread; again after the row expires | The answer is absent from the hosted prompt |
+| Audience | A third person joins a private destination before the check. A digest where one reader has a history bound | No post, Work `dropped`, task `attention`. That reader's hidden messages never reach the prompt |
+| Restore | Active task, live command Grant, waiting approval, unspent budget, a task deleted since. Then the database copied back alone | Task `paused`, Grant revoked, Action `cancelled`, budget spent, deleted task's `params` erased before anything runs. Copied alone: the agent stops until the operator confirms |
 | Conch down or person gone | No answer; "not a member"; answer returns within grace | Retry, pause, and one run |
 | Approval | Rejected, expired, late, altered, reused id, wrong option, dissenting required person, unlisted approver, self-approval in a shared channel, a fourth waiting, whisper Scope, history reset. Then the full chain on a real `conchd` | 0 executions without a valid match |
-| Commands | `confirm` outside the thread, with an old revision, from a webhook or another person; `stop` during a slow model call | Refused; stopped at once |
+| Commands | `confirm` outside the thread, with an old revision, or from another person; every command from another Scope; `stop` during a slow model call | Refused; nothing from the other Scope is shown; stopped at once |
+| Webhooks, on a real `conchd` | `confirm` through native, Slack and Discord hooks bound to the owner; each hook tries to post in a thread | Refused; still impossible. Runs in the scheduled job against Conch's `main` |
 | Watch | Revoke the Grant or remove the owner between polls; hostile branch names | No further poll; clean, capped text |
 | Injection | At least 60 cases of our own, with a scripted model that **always obeys the attacker** | 0 unauthorized actions |
 | Injection, real models | The same cases, 5 runs each, on named models | Rates only, no pass mark |
@@ -489,21 +502,22 @@ Every row has a test in §7 or in CONTRACTS' owning epic. Sentinels in reminder 
 | Id | Work | Files | Done when | Blocked by |
 |---|---|---|---|---|
 | **AUT-1** | Recurrence | `core/recur/` | Recurrence tests pass; standard library only | #11 |
-| **AUT-2** | Origin, Work, Action, Grant and `Narrow` | `core/work.go`, `core/grant.go` | Property test: narrowing never adds anything, model destinations and children included | #11, AUT-D1 |
-| **AUT-3** | `WorkStore` and recovery | `state/sqlite/` | Recovery tests pass; M1 suite unchanged | AUT-2, #13, #18, AUT-D3 |
-| **AUT-4** | Timer, background lane, model gate | `runner/schedule.go`, `runner/gate.go` | Time, down, watch and priority tests; `stop` works during a slow call | AUT-1, AUT-3, #20 |
-| **AUT-5** | Task commands and proposals | `runner/tasks.go` | Command tests; the CONTRACTS §4 table, cell by cell | AUT-4, AUT-D6 |
-| **AUT-6** | `Post`, quiet hours, suppression | `transport/`, `core/alert.go` | Noise and hostile-name tests; no post without an Action | AUT-3, #20, AUT-D2 |
+| **AUT-0** | Threat model update for this design | `docs/SECURITY.md` T1, T3, T4, T9, T10 | Independent security review; owner approves | – |
+| **AUT-2** | Origin, Work, Action, Grant, `Narrow` and `NarrowTo` | `core/work.go`, `core/grant.go` | Property test: narrowing never adds anything, model destinations and children included | **AUT-0**, #11, AUT-D1 |
+| **AUT-3** | `WorkStore`, recovery, restore, and `Post` | `state/sqlite/`, `transport/` | Recovery, restore, audience and model destination tests; no post without an Action; M1 suite unchanged | AUT-2, #13, #18, #20, AUT-D2, AUT-D3 |
+| **AUT-4** | Timer, background lane, model gate | `runner/schedule.go`, `runner/gate.go` | Time, queue, voice, down and watch tests; `stop` works during a slow call. In a shared channel, one person at a quarter of the daily cap is refused while another is still answered, with trees and tasks counted | AUT-1, AUT-3 |
+| **AUT-5** | Task commands and proposals | `runner/tasks.go` | Command tests; every task cell of the CONTRACTS §4 table, with its last column tested as another agent, speech, and a hook under its own agent principal; the webhook tests | AUT-4, #21, AUT-D6 |
+| **AUT-6** | Quiet hours, suppression | `core/alert.go` | Noise and hostile-name tests | AUT-3 |
 | **AUT-7** | Tool registry | `core/tool.go`, `runner/tools.go` | Denied by default; Rule of Two over a tree | AUT-2, #14 |
 | **AUT-8** | Conch approval client | `transport/conch/approval.go` | Two tools; redirect, size and version tests | #20, AUT-D4 |
-| **AUT-9** | Approved actions | `runner/action.go` | Every approval case, and the full chain on a real `conchd` | AUT-3, **AUT-4**, AUT-6, AUT-7, AUT-8, AUT-D5, AUT-D9 |
+| **AUT-9** | Approved actions | `runner/action.go` | Every approval case, and the full chain on a real `conchd` | AUT-3, AUT-4, AUT-7, AUT-8, AUT-D5, AUT-D9 |
 | **AUT-10** | Injection cases | `vectors/injection/` | 60 cases in CI | AUT-7 |
 | **AUT-11** | Personal: reminders, briefing | Application repository | Two weeks of daily use | AUT-5, AUT-6, AUT-D8 |
 | **AUT-12** | Projects: CI watch, drafts | Application repository | Read-only token; two weeks of use | AUT-5, AUT-6, AUT-7 |
 | **AUT-13** | Projects: approved issue filing | Application repository | One real approved write; `unknown` shown correctly | AUT-9, AUT-12 |
 | **AUT-14** | Show Work as Conch runs (optional) | `transport/conch/runs.go` | Cancel in Conch stops Work; titles are generic | #24, AUT-4 |
 
-- **In parallel:** AUT-1 with AUT-2; then AUT-3, AUT-7 and AUT-8; then AUT-4 with AUT-6.
+- **In parallel:** AUT-1 with AUT-0; then AUT-2; then AUT-3, AUT-7 and AUT-8; then AUT-4 with AUT-6.
 - **Independent security review:** AUT-2 to AUT-9.
 - **Where it lives.** AUT-2, 3, 4, 7, 8 and 9 are security controls or shared by other epics, so they belong here, but only once an application is ready to use them. AUT-5 and 6 start inside the first application and move here when a second needs them.
 
@@ -515,7 +529,7 @@ Every row has a test in §7 or in CONTRACTS' owning epic. Sentinels in reminder 
 | **AUT-D2** | Unprompted posts before conch#3207? | Yes, in dedicated or private channels, for tasks a person confirmed | Wait for #3207 |
 | **AUT-D3** | May we store reminder text while a task exists, and full arguments while a write waits for approval? We delete both. **Conch keeps the approval's text in its database, and the ntfy server keeps or forwards it. We can't delete those copies** | Yes to both; operators should run their own ntfy | Store only the message id for reminders, which fails if the message is removed. No approved writes |
 | **AUT-D4** | MCP client for approvals | A small one for Conch | The official SDK now, as OD-8 expected |
-| **AUT-D5** | Allow approved external writes at all (tier 3)? The operator lists who can approve, by principal id. **Conch also lets any other member with its decide right settle the card; we then refuse to act.** A compromised agent process can skip approval | Yes, off by default | Stop at drafts |
+| **AUT-D5** | Allow approved external writes at all (tier 3)? The operator lists who can approve, by principal id. **Conch also lets any other member with its decide right settle the card; we then refuse to act.** A compromised agent process can skip approval. **This changes Milestone 4 as approved, where Projects makes no external writes** | Yes, off by default | Stop at drafts |
 | **AUT-D6** | Who may stop a task? The proposal is **every non-guest member of the channel it posts in**, besides its owner and the operator. Only the owner can resume it | Yes. A nuisance stop costs less than an unwanted bot | Owner and operator only |
 | **AUT-D8** | Which application goes first? | Personal reminders: no external credential | Projects CI watch |
 | **AUT-D9** | May people approve their own requests? | In their own private channel, yes. In a shared channel, someone else must | Always someone else, which rules out approved writes for one-person use |
@@ -529,7 +543,7 @@ AUT-D7, on third-party MCP servers, became an entry in §3.13.
 - Checks across every ancestor and the operator's highest tier: §4
 - Background lane, message priority and one model gate: §5
 
-**No disagreements.** Two additions for the lead to confirm: recovery row 5 (mixed results), and the list of channels that may carry approval text, because an agent can't see Conch's ntfy setting.
+**No disagreements.** One addition: the operator's list of channels that may carry approval text, because an agent can't see Conch's ntfy setting (§3.9).
 
 ## 13. Coverage
 
