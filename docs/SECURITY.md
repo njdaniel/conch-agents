@@ -139,8 +139,10 @@ Until Conch offers a narrower path:
 An ordinary agent bypasses the consent controls Conch plans for profiled bots, so the library must not make hosted use easy to enable by accident.
 
 - Local means a literal loopback or private address, or `localhost`. Link-local, cloud metadata and unspecified addresses are refused. A DNS name counts as hosted, because its address can change.
+- The name `localhost` can be redirected by the hosts file or DNS, so every connection to a local endpoint is checked again, by address, as it is made. Connections to hosted endpoints are checked for the refused addresses in the same way.
 - **An address can't prove where text ends up.** A gateway on the same machine may forward to a hosted service. The operator therefore declares local or hosted, and the library refuses only declarations that are plainly wrong. Disclosure repeats the operator's declaration.
-- A hosted provider won't start unless configuration names that exact destination. Changing the endpoint voids the opt-in. RPG keeps its existing `allow_hosted = true` setting, which its adapter applies to the endpoint in the same file. That is weaker, but it keeps current configurations working and rollback simple.
+- Hosted endpoints need HTTPS even on this machine, so a local gateway that forwards to a hosted model needs a certificate the system trusts.
+- A hosted provider won't start unless configuration names that exact destination: scheme, host, port and path. Changing the endpoint voids the opt-in. RPG keeps its existing `allow_hosted = true` setting, which its adapter applies to the endpoint in the same file. That is weaker, but it keeps current configurations working and rollback simple.
 - The operator must tell the channel. The library answers a fixed disclosure command with the model, the destination and whether it is hosted, without calling the model.
 - This is weaker than ADR-023, where the server enforces consent. It doesn't replace the per-channel opt-in or the author veto.
 
