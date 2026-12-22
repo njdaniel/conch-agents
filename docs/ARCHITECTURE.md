@@ -227,12 +227,12 @@ type Agent interface {
 Design notes:
 
 - **`State` follows semantics RPG already proved** ([store.py](https://github.com/njdaniel/conch-rpg/blob/91dc2a3d370c9f20e16a6ccd2bfa79b7d0ce41e0/src/conch_rpg/memory/store.py)), including its outcomes `replied`, `dropped` and `failed`. RPG keys its tables by channel *name* alone, which would let a recreated channel, or another server, inherit old cursors and claims. The library keys by the whole scope. It also records the server, the agent's id and each channel's name and id, and refuses to start if they no longer match.
-- **Whoever implements `State` must keep a second process out.** The SQLite version locks its file.
+- **Whoever implements `State` must keep a second process out.** The SQLite version locks its file. If it is given the application's own database instead, the application must provide the lock.
 - **`ResetCursor` also forgets claims past the new position**, as RPG's does, because those message ids may be reused after a restore.
 - **Conch addresses channels by name**, but ids are what stay true. The transport resolves names through `GET /v1/channels`, and stops handling a channel if a message or a fresh lookup shows a different id.
 - **`Transport.reply` takes the event being answered**, not a channel. A reply always goes to the trigger's thread and audience. Posting without a trigger is deliberately missing until M4.
 - **Missing information is never permission.** The zero value of every kind is invalid. An unknown model location counts as hosted. A guest whose history bound is missing or zero sees nothing (`Principal.CanSee`).
-- **`Scope.Key()` is the only form used in storage.** It escapes names, so two scopes can't share a key. A malformed scope has no key.
+- **Storage uses `Scope.Key()` or its parts.** It escapes names, so two scopes can't share a key. A malformed scope has no key. The SQLite version stores the server and community once per file, refuses any other, and keeps the rest of the key, channel id and audience, in each row.
 - **Names and text stay out of logs by default.** Types that hold them print only ids and sizes, and leave the text out of JSON.
 - **Errors come from closed sets** and never carry tokens, prompts or message text. They have no field that could. Provider errors keep the six kinds that ADR-023 and RPG share: `timeout`, `rate_limited`, `auth`, `refused`, `bad_response`, `unavailable`.
 - **Cancellation** uses the `context.Context`, triggered by shutdown, a deadline, or a Conch `cancel` intervention once B5 lands. A model call already sent can't be recalled; its output is discarded.
