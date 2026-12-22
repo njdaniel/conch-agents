@@ -112,9 +112,9 @@ Until Conch offers a narrower path:
 ### T8. Loops between agents
 
 - **[Conch]** Per-agent rate limits, when the manifest declares them.
-- **[Framework]** Ignores its own messages and other agents by default. Answers only explicit triggers, once each. A reply in a thread is a trigger only if the thread's root invoked the agent, unless the application turns on the wider rule (OD-12). Its output can't mention anyone. If an application enables agent replies, a cap on consecutive agent turns applies.
+- **[Framework]** Ignores its own messages and other agents by default. Answers only explicit triggers, once each. A reply in a thread is a trigger only if the thread's root invoked the agent, unless the application turns on the wider rule (OD-12). Its output can't mention anyone. If an application enables agent replies, a cap on consecutive agent turns applies: the agent answers another agent only if a person spoke recently enough in the same thread, or in the channel for a message outside a thread. History that is cut off at the start can only make it refuse. A gap after the person spoke can't be detected and would let a loop pass the cap, so the caller must supply unbroken history up to the message.
 - **[App]** Leave agent replies off unless there is a specific need.
-- **Residual:** with agent replies on, loops run up to the caps. A webhook bound to a human principal passes the agent filter (see T1).
+- **Residual:** with agent replies on, loops run up to the caps. The cap is per thread: each recent message from a person starts a new count, one anywhere in the channel does so for messages outside threads, and another agent can move to other threads with a fresh count. Rate limits bound the total. A webhook bound to a human principal passes the agent filter (see T1).
 - **Tests:** two agents facing each other stop; an agent quoting its own name doesn't trigger itself.
 
 ### T9. Duplicate actions after a restart or reconnect
