@@ -1,0 +1,221 @@
+{
+  "version": 1,
+  "about": "What does the agent do about the last message? A thread's first message and the earlier messages are the ones listed. age_seconds is 0 and audience is channel unless given. A changed expectation needs a new version.",
+  "agent": {"id": 5, "kind": "agent", "name": "Moss"},
+  "cases": [
+    {"name": "a mention", "want": "mention", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "@moss hello"}
+    ]},
+    {"name": "plain talk", "want": "ignored_not_addressed", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "moss is a nice plant"}
+    ]},
+    {"name": "an email address isn't a mention", "want": "ignored_not_addressed", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "write to me at ann@moss.example"}
+    ]},
+    {"name": "a guest is a person", "want": "mention", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "@moss hello", "guest": true}
+    ]},
+    {"name": "command", "rules": {"command_prefix": "!moss"}, "want": "command", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "!moss help"}
+    ]},
+    {"name": "bare command", "rules": {"command_prefix": "!moss"}, "want": "command", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "  !moss\n"}
+    ]},
+    {"name": "command that also mentions", "rules": {"command_prefix": "!moss"}, "want": "command", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "!moss ask @moss"}
+    ]},
+    {"name": "longer word than the prefix", "rules": {"command_prefix": "!moss"}, "want": "ignored_not_addressed", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "!mossy help"}
+    ]},
+    {"name": "prefix in the middle", "rules": {"command_prefix": "!moss"}, "want": "ignored_not_addressed", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "try !moss help"}
+    ]},
+    {"name": "prefix in another case", "rules": {"command_prefix": "!moss"}, "want": "ignored_not_addressed", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "!MOSS help"}
+    ]},
+    {"name": "no prefix configured", "want": "ignored_not_addressed", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "!moss help"}
+    ]},
+    {"name": "own message that mentions itself", "rules": {"command_prefix": "!moss"}, "want": "ignored_own", "messages": [
+      {"id": 10, "author": 5, "kind": "agent", "text": "I am @moss, say !moss help"}
+    ]},
+    {"name": "own message in its thread, every option on", "rules": {"command_prefix": "!moss", "any_replied_thread": true, "max_agent_turns": 9}, "replied": true, "want": "ignored_own", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "@moss hi"},
+      {"id": 11, "author": 5, "kind": "agent", "text": "I am @moss", "thread_root_id": 10}
+    ]},
+    {"name": "another agent", "want": "ignored_agent", "messages": [
+      {"id": 10, "author": 9, "kind": "agent", "text": "@moss what do you think?"}
+    ]},
+    {"name": "another agent's command", "rules": {"command_prefix": "!moss"}, "want": "ignored_agent", "messages": [
+      {"id": 10, "author": 9, "kind": "agent", "text": "!moss roll"}
+    ]},
+    {"name": "another agent in an invoked thread", "rules": {"any_replied_thread": true}, "replied": true, "want": "ignored_agent", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "@moss hi"},
+      {"id": 11, "author": 9, "kind": "agent", "text": "hi", "thread_root_id": 10}
+    ]},
+    {"name": "a cap of one allows no answer to agents", "rules": {"max_agent_turns": 1}, "want": "ignored_agent", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "go"},
+      {"id": 11, "author": 9, "kind": "agent", "text": "@moss hi"}
+    ]},
+    {"name": "author of unknown kind", "rules": {"max_agent_turns": 9}, "want": "ignored_unknown_author", "messages": [
+      {"id": 10, "author": 3, "kind": "", "text": "@moss hi"}
+    ]},
+    {"name": "removed", "want": "ignored_removed", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "@moss hi", "removed": true}
+    ]},
+    {"name": "whisper", "want": "ignored_whisper", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "@moss hi", "audience": "whisper:1,5"}
+    ]},
+    {"name": "net", "want": "ignored_net", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "@moss hi", "audience": "net:3"}
+    ]},
+    {"name": "whispers on", "rules": {"whispers": true}, "want": "mention", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "@moss hi", "audience": "whisper:1,5"}
+    ]},
+    {"name": "nets on", "rules": {"nets": true}, "want": "mention", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "@moss hi", "audience": "net:3"}
+    ]},
+    {"name": "whispers on doesn't turn on nets", "rules": {"whispers": true}, "want": "ignored_net", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "@moss hi", "audience": "net:3"}
+    ]},
+    {"name": "nets on doesn't turn on whispers", "rules": {"nets": true}, "want": "ignored_whisper", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "@moss hi", "audience": "whisper:1,5"}
+    ]},
+    {"name": "a whisper still has to address the agent", "rules": {"whispers": true}, "want": "ignored_not_addressed", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "hi", "audience": "whisper:1,5"}
+    ]},
+    {"name": "unrecognized audience", "rules": {"whispers": true, "nets": true}, "want": "ignored_invalid", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "@moss hi", "audience": "crew:3"}
+    ]},
+    {"name": "just inside the default age limit", "want": "mention", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "@moss hi", "age_seconds": 600}
+    ]},
+    {"name": "just past the default age limit", "want": "ignored_too_old", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "@moss hi", "age_seconds": 601}
+    ]},
+    {"name": "an hour late", "rules": {"any_replied_thread": true}, "want": "ignored_too_old", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "@moss are you there?", "age_seconds": 3600}
+    ]},
+    {"name": "a longer age limit", "rules": {"max_age_seconds": 3600}, "want": "mention", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "@moss hi", "age_seconds": 3600}
+    ]},
+    {"name": "a clock a little ahead", "want": "mention", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "@moss hi", "age_seconds": -5}
+    ]},
+    {"name": "a clock far ahead", "want": "ignored_future", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "@moss hi", "age_seconds": -601}
+    ]},
+    {"name": "follow-up when the first message mentioned the agent", "want": "thread", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "@moss start"},
+      {"id": 11, "author": 5, "kind": "agent", "text": "ok", "thread_root_id": 10},
+      {"id": 12, "author": 2, "kind": "human", "text": "and another thing", "thread_root_id": 10}
+    ]},
+    {"name": "follow-up when the first message was a command", "rules": {"command_prefix": "!moss"}, "want": "thread", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "!moss start"},
+      {"id": 11, "author": 2, "kind": "human", "text": "more", "thread_root_id": 10}
+    ]},
+    {"name": "an old first message still counts", "want": "thread", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "@moss start", "age_seconds": 90000},
+      {"id": 11, "author": 2, "kind": "human", "text": "more", "thread_root_id": 10}
+    ]},
+    {"name": "the mention partway through a thread", "want": "mention", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "lunch?"},
+      {"id": 11, "author": 2, "kind": "human", "text": "@moss where?", "thread_root_id": 10}
+    ]},
+    {"name": "later messages after a mention partway through", "replied": true, "want": "ignored_not_addressed", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "lunch?"},
+      {"id": 11, "author": 2, "kind": "human", "text": "@moss where?", "thread_root_id": 10},
+      {"id": 12, "author": 5, "kind": "agent", "text": "the harbour", "thread_root_id": 10},
+      {"id": 13, "author": 1, "kind": "human", "text": "see you there", "thread_root_id": 10}
+    ]},
+    {"name": "the same with the wider rule", "rules": {"any_replied_thread": true}, "replied": true, "want": "thread", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "lunch?"},
+      {"id": 11, "author": 2, "kind": "human", "text": "@moss where?", "thread_root_id": 10},
+      {"id": 12, "author": 5, "kind": "agent", "text": "the harbour", "thread_root_id": 10},
+      {"id": 13, "author": 1, "kind": "human", "text": "see you there", "thread_root_id": 10}
+    ]},
+    {"name": "wider rule, thread without the agent", "rules": {"any_replied_thread": true}, "want": "ignored_not_addressed", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "people only"},
+      {"id": 11, "author": 2, "kind": "human", "text": "agreed", "thread_root_id": 10}
+    ]},
+    {"name": "wider rule, invoked but not answered yet", "rules": {"any_replied_thread": true}, "want": "thread", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "@moss hi"},
+      {"id": 11, "author": 2, "kind": "human", "text": "more", "thread_root_id": 10}
+    ]},
+    {"name": "first message not supplied", "want": "ignored_missing_root", "messages": [
+      {"id": 11, "author": 2, "kind": "human", "text": "more", "thread_root_id": 10}
+    ]},
+    {"name": "a mention needs no first message", "want": "mention", "messages": [
+      {"id": 11, "author": 2, "kind": "human", "text": "@moss more", "thread_root_id": 10}
+    ]},
+    {"name": "first message is the agent's own", "want": "ignored_not_addressed", "messages": [
+      {"id": 10, "author": 5, "kind": "agent", "text": "I am @moss"},
+      {"id": 11, "author": 2, "kind": "human", "text": "more", "thread_root_id": 10}
+    ]},
+    {"name": "first message is another agent's", "want": "ignored_not_addressed", "messages": [
+      {"id": 10, "author": 9, "kind": "agent", "text": "@moss hi"},
+      {"id": 11, "author": 2, "kind": "human", "text": "more", "thread_root_id": 10}
+    ]},
+    {"name": "first message is by an unknown kind", "want": "ignored_not_addressed", "messages": [
+      {"id": 10, "author": 3, "kind": "", "text": "@moss hi"},
+      {"id": 11, "author": 2, "kind": "human", "text": "more", "thread_root_id": 10}
+    ]},
+    {"name": "first message was removed", "want": "ignored_not_addressed", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "@moss hi", "removed": true},
+      {"id": 11, "author": 2, "kind": "human", "text": "more", "thread_root_id": 10}
+    ]},
+    {"name": "first message has another audience", "rules": {"whispers": true}, "want": "ignored_not_addressed", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "@moss hi"},
+      {"id": 11, "author": 2, "kind": "human", "text": "more", "thread_root_id": 10, "audience": "whisper:2,5"}
+    ]},
+    {"name": "agents on, person just spoke", "rules": {"max_agent_turns": 3}, "want": "mention", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "ask moss"},
+      {"id": 11, "author": 9, "kind": "agent", "text": "@moss hi", "thread_root_id": 10}
+    ]},
+    {"name": "agents on, answer is the last allowed turn", "rules": {"max_agent_turns": 3}, "want": "thread", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "@moss @bot talk"},
+      {"id": 11, "author": 5, "kind": "agent", "text": "a", "thread_root_id": 10},
+      {"id": 12, "author": 9, "kind": "agent", "text": "b", "thread_root_id": 10}
+    ]},
+    {"name": "agents on, answer would pass the cap", "rules": {"max_agent_turns": 3}, "want": "ignored_agent_turns", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "@moss @bot talk"},
+      {"id": 11, "author": 9, "kind": "agent", "text": "a", "thread_root_id": 10},
+      {"id": 12, "author": 5, "kind": "agent", "text": "b", "thread_root_id": 10},
+      {"id": 13, "author": 9, "kind": "agent", "text": "c", "thread_root_id": 10}
+    ]},
+    {"name": "a person speaking starts a new row", "rules": {"max_agent_turns": 3}, "want": "thread", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "@moss @bot talk"},
+      {"id": 11, "author": 9, "kind": "agent", "text": "a", "thread_root_id": 10},
+      {"id": 12, "author": 5, "kind": "agent", "text": "b", "thread_root_id": 10},
+      {"id": 13, "author": 1, "kind": "human", "text": "go on", "thread_root_id": 10},
+      {"id": 14, "author": 9, "kind": "agent", "text": "c", "thread_root_id": 10}
+    ]},
+    {"name": "a person speaking elsewhere doesn't extend a thread", "rules": {"max_agent_turns": 3}, "want": "ignored_agent_turns", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "@moss @bot talk"},
+      {"id": 11, "author": 9, "kind": "agent", "text": "a", "thread_root_id": 10},
+      {"id": 12, "author": 5, "kind": "agent", "text": "b", "thread_root_id": 10},
+      {"id": 13, "author": 1, "kind": "human", "text": "lunch?"},
+      {"id": 14, "author": 9, "kind": "agent", "text": "@moss c", "thread_root_id": 10}
+    ]},
+    {"name": "a new thread each time doesn't avoid the cap", "rules": {"max_agent_turns": 3}, "want": "ignored_agent_turns", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "go"},
+      {"id": 11, "author": 9, "kind": "agent", "text": "@moss a"},
+      {"id": 12, "author": 5, "kind": "agent", "text": "b", "thread_root_id": 11},
+      {"id": 13, "author": 9, "kind": "agent", "text": "@moss c"}
+    ]},
+    {"name": "no sign of a person", "rules": {"max_agent_turns": 3}, "want": "ignored_agent_turns", "messages": [
+      {"id": 12, "author": 9, "kind": "agent", "text": "@moss hi"}
+    ]},
+    {"name": "an author of unknown kind isn't a person", "rules": {"max_agent_turns": 3}, "want": "ignored_agent_turns", "messages": [
+      {"id": 10, "author": 3, "kind": "", "text": "go"},
+      {"id": 11, "author": 9, "kind": "agent", "text": "@moss hi"}
+    ]},
+    {"name": "people aren't capped", "rules": {"max_agent_turns": 3}, "want": "thread", "messages": [
+      {"id": 10, "author": 1, "kind": "human", "text": "@moss @bot talk"},
+      {"id": 11, "author": 9, "kind": "agent", "text": "a", "thread_root_id": 10},
+      {"id": 12, "author": 5, "kind": "agent", "text": "b", "thread_root_id": 10},
+      {"id": 13, "author": 9, "kind": "agent", "text": "c", "thread_root_id": 10},
+      {"id": 14, "author": 1, "kind": "human", "text": "stop", "thread_root_id": 10}
+    ]}
+  ]
+}
