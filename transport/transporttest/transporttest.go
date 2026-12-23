@@ -742,6 +742,17 @@ func replyRefused(t *testing.T, w *world) {
 	}
 	_, err := w.agent.Reply(ctx(t), core.Event{ID: trigger.ID}, core.Reply{Text: "no"})
 	wantKind(t, "Reply without a scope", err, core.TransportRejected)
+	for name, change := range map[string]func(*core.Event){ // ids can be used again after a restore
+		"author": func(e *core.Event) { e.Author.ID = w.bob },
+		"time":   func(e *core.Event) { e.CreatedAt = e.CreatedAt.Add(time.Second) },
+		"thread": func(e *core.Event) { e.ThreadRootID = e.ID - 1 },
+	} {
+		w.post("before")
+		e := w.get(w.post("hello"))
+		change(&e)
+		_, err := w.agent.Reply(ctx(t), e, core.Reply{Text: "no"})
+		wantKind(t, "Reply to a message with another "+name, err, core.TransportRejected)
+	}
 	w.wantNewest("hello")
 }
 

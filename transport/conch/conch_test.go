@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -22,7 +23,10 @@ import (
 	"github.com/njdaniel/conch-agents/core"
 	"github.com/njdaniel/conch-agents/internal/boundedhttp"
 	"github.com/njdaniel/conch-agents/internal/conchsrc"
+	"github.com/njdaniel/conch-agents/provider/mock"
+	"github.com/njdaniel/conch-agents/runner"
 	"github.com/njdaniel/conch-agents/secret"
+	"github.com/njdaniel/conch-agents/state"
 	"github.com/njdaniel/conch-agents/transport/memory"
 	"github.com/njdaniel/conch-agents/transport/transporttest"
 )
@@ -593,54 +597,186 @@ func TestManyTinyItems(t *testing.T) {
 	}
 }
 
-// If a page takes too long, the next call asks for fewer messages, and later
-// ones for more again.
+// slowly passes on answers at a number of bytes per second.
+func slowly(h http.Handler, rate int, limits func(route, limit string)) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if limits != nil && strings.HasSuffix(r.URL.Path, "/messages") && r.Method == http.MethodGet {
+			limits(r.URL.EscapedPath()+" "+r.URL.Query().Get("order"), r.URL.Query().Get("limit"))
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		select {
+		case <-time.After(time.Duration(rec.Body.Len()) * time.Second / time.Duration(rate)):
+		case <-r.Context().Done():
+			return
+		}
+		maps.Copy(w.Header(), rec.Header())
+		w.WriteHeader(rec.Code)
+		_, _ = w.Write(rec.Body.Bytes())
+	})
+}
+
+type echo struct{}
+
+func (echo) Handle(context.Context, core.Invocation) (core.Result, error) {
+	return core.Result{Reply: &core.Reply{Text: "answer"}}, nil
+}
+
+// A question behind messages that are too slow to get together is answered. This
+// needs the runner, because its other requests must not undo the smaller pages.
+func TestRunnerGetsPastSlowPages(t *testing.T) {
+	s := memory.New("http://unused.example", "unused")
+	lab := s.AddChannel("lab")
+	ana, bot := s.AddPrincipal("ana", core.KindHuman), s.AddPrincipal("bot", core.KindAgent)
+	s.Join(lab, ana)
+	s.Join(lab, bot)
+	s.Grant(bot, lab, "read", "post")
+	first := s.Post(lab, ana, core.ChannelAudience, "first")
+	for range 5 {
+		s.Post(lab, ana, core.ChannelAudience, strings.Repeat("a", 200_000)) // 0.2 s each
+	}
+	question := s.Post(lab, ana, core.ChannelAudience, "@bot hello")
+	h := httptest.NewServer(slowly(s, 1_000_000, nil))
+	defer h.Close()
+	c, err := New(Config{Server: h.URL, Token: token(t, s.Token(bot)), Timeout: 600 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+	defer cancel()
+	conn, err := runner.Connect(ctx, c, "lab")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope, err := c.Resolve(ctx, "lab")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := state.NewMemory()
+	if err := st.SetCursor(scope, first); err != nil {
+		t.Fatal(err)
+	}
+	quiet := slog.New(slog.DiscardHandler)
+	model, err := runner.NewModel(runner.ModelConfig{Provider: mock.New(), Budget: state.NewMemoryBudget(),
+		DailyTokens: 1 << 30, InputBytes: 32 << 10, OutputTokens: 100, Logger: quiet})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := runner.New(ctx, runner.Config{Connection: conn, State: st, Model: model, Agent: echo{},
+		Limits: core.DefaultLimits(), PollEvery: time.Second, Logger: quiet})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- r.Run(ctx) }()
+
+	see := s.Connect(ana)
+	if _, err := see.Resolve(t.Context(), "lab"); err != nil {
+		t.Fatal(err)
+	}
+	for answered := false; !answered && ctx.Err() == nil; time.Sleep(50 * time.Millisecond) {
+		es, err := see.Recent(t.Context(), core.Scope{Instance: "http://unused.example", Community: "unused",
+			ChannelID: lab, Audience: core.ChannelAudience}, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		answered = es[0].Author.ID == bot && es[0].ThreadRootID == question
+	}
+	if ctx.Err() != nil {
+		t.Error("the question was never answered")
+	}
+	cancel()
+	<-ended
+}
+
+// Each channel, and each direction, finds its own size.
 func TestSlowPagesShrink(t *testing.T) {
+	s := memory.New("http://unused.example", "unused")
+	ana, bot := s.AddPrincipal("ana", core.KindHuman), s.AddPrincipal("bot", core.KindAgent)
+	for _, name := range []string{"slow", "quiet"} {
+		id := s.AddChannel(name)
+		s.Join(id, ana)
+		s.Join(id, bot)
+		s.Grant(bot, id, "read")
+		if name == "slow" {
+			for range 3 {
+				s.Post(id, ana, core.ChannelAudience, strings.Repeat("a", 100_000)) // 0.1 s each
+			}
+		}
+	}
 	var mu sync.Mutex
-	var limits []string
-	slow := true
-	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case strings.HasSuffix(r.URL.Path, "/channels"):
-			_, _ = io.WriteString(w, `{"channels":[{"id":7,"name":"lab"}]}`)
-			return
-		case strings.HasSuffix(r.URL.Path, "/members"):
-			_, _ = io.WriteString(w, `{"members":[]}`)
-			return
-		}
-		limit := r.URL.Query().Get("limit")
+	asked := map[string][]string{}
+	h := httptest.NewServer(slowly(s, 1_000_000, func(route, limit string) {
 		mu.Lock()
-		limits = append(limits, limit)
-		wait := slow && limit != "1"
-		mu.Unlock()
-		if wait {
-			<-r.Context().Done()
-			return
-		}
-		_, _ = io.WriteString(w, page(0, message(5, "")))
+		defer mu.Unlock()
+		asked[route] = append(asked[route], limit)
 	}))
 	defer h.Close()
-	c, err := New(Config{Server: h.URL, Token: token(t, "x"), Timeout: 200 * time.Millisecond})
-	if err != nil {
-		t.Fatal(err)
+	for name, tt := range map[string]struct{ client, caller time.Duration }{
+		"own limit":      {200 * time.Millisecond, time.Minute},
+		"caller's limit": {time.Minute, 200 * time.Millisecond},
+	} {
+		t.Run(name, func(t *testing.T) {
+			clear(asked)
+			c, err := New(Config{Server: h.URL, Token: token(t, s.Token(bot)), Timeout: tt.client})
+			if err != nil {
+				t.Fatal(err)
+			}
+			slow, err1 := c.Resolve(t.Context(), "slow")
+			quiet, err2 := c.Resolve(t.Context(), "quiet")
+			if err1 != nil || err2 != nil {
+				t.Fatal(err1, err2)
+			}
+			events := func(s core.Scope) error {
+				ctx, cancel := context.WithTimeout(t.Context(), tt.caller)
+				defer cancel()
+				_, err := c.Events(ctx, s, 0)
+				return err
+			}
+			for i := range 4 {
+				err := events(slow)
+				if i < 2 {
+					wantKind(t, err, core.TransportTimeout)
+				} else if err != nil {
+					t.Errorf("call %d: %v", i, err)
+				}
+				// None of these may change it.
+				if err := events(quiet); err != nil {
+					t.Error(err)
+				}
+				if _, err := c.Recent(t.Context(), slow, 1); err != nil {
+					t.Error(err)
+				}
+				if _, err := c.Event(t.Context(), slow, 1); err != nil {
+					t.Error(err)
+				}
+			}
+			c.growAfter = 0
+			wantKind(t, events(slow), core.TransportTimeout)
+
+			mu.Lock()
+			defer mu.Unlock()
+			// Event asks for one message in the same way as Events does.
+			if got, want := asked["/v2/channels/slow/messages "], []string{"100", "1", "10", "1", "1", "1", "1", "1", "10"}; !slices.Equal(got, want) {
+				t.Errorf("slow channel: asked for %v, want %v", got, want)
+			}
+			if got, want := asked["/v2/channels/quiet/messages "], []string{"100", "100", "100", "100"}; !slices.Equal(got, want) {
+				t.Errorf("quiet channel: asked for %v, want %v", got, want)
+			}
+		})
 	}
-	scope, err := c.Resolve(t.Context(), "lab")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i := range 6 {
-		mu.Lock()
-		slow = i < 3
-		mu.Unlock()
-		_, err := c.Events(t.Context(), scope, 0)
-		if i < 2 {
-			wantKind(t, err, core.TransportTimeout)
-		} else if err != nil {
-			t.Errorf("call %d: %v", i, err)
-		}
-	}
-	if want := []string{"100", "10", "1", "10", "100", "100"}; !slices.Equal(limits, want) {
-		t.Errorf("asked for %v messages, want %v", limits, want)
+}
+
+// Ending a call for another reason says nothing about its size.
+func TestCancelledCallKeepsThePageSize(t *testing.T) {
+	_, c, scope := newStub(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err := c.Events(ctx, scope, 0)
+	wantKind(t, err, core.TransportTimeout)
+	if n := c.pageSize(pages{channel: scope.ChannelID}); n != pageSize {
+		t.Errorf("the next page has %d messages", n)
 	}
 }
 

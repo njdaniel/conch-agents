@@ -22,7 +22,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/njdaniel/conch-agents/core"
@@ -81,13 +80,57 @@ type Client struct {
 	token               secret.Secret
 	http                *boundedhttp.Client
 
-	most atomic.Int32 // messages to ask for at once: fewer after a timeout
+	growAfter time.Duration
 
 	mu    sync.Mutex
 	names map[int64]string // what each channel was resolved by
+	sizes map[pages]size   // only those that were too slow
 }
 
 var _ core.Transport = (*Client)(nil)
+
+// pages are the ones that Events or Recent asks for in one channel. Each has its
+// own size, so that quick answers to one don't undo what the other learned.
+type pages struct {
+	channel int64
+	newest  bool // Recent's
+}
+
+// size is how many messages to ask for at once, and since when.
+type size struct {
+	most  int
+	since time.Time
+}
+
+// pageSize returns how many messages to ask for. After a while it tries more
+// again, one step at a time.
+func (c *Client) pageSize(p pages) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s, slow := c.sizes[p]
+	if !slow {
+		return pageSize
+	}
+	if time.Since(s.since) >= c.growAfter {
+		s = size{s.most * 10, time.Now()}
+		c.sizes[p] = s
+		if s.most >= pageSize {
+			delete(c.sizes, p)
+		}
+	}
+	return s.most
+}
+
+// shrink makes later pages smaller if a call that asked for n messages took too
+// long, whether that was our own limit or the caller's.
+func (c *Client) shrink(ctx context.Context, p pages, n int, err error) {
+	if n <= 1 || !errors.Is(err, core.TransportTimeout) || ctx.Err() == context.Canceled {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.sizes[p] = size{max(n/10, 1), time.Now()}
+}
 
 // New makes no request.
 func New(c Config) (*Client, error) {
@@ -125,9 +168,8 @@ func New(c Config) (*Client, error) {
 	if path != "" {
 		community = path
 	}
-	client := &Client{instance: origin, community: community, base: origin + path, token: c.Token, http: h, names: map[int64]string{}}
-	client.most.Store(pageSize)
-	return client, nil
+	return &Client{instance: origin, community: community, base: origin + path, token: c.Token, http: h,
+		growAfter: time.Minute, names: map[int64]string{}, sizes: map[pages]size{}}, nil
 }
 
 const pathChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~"
@@ -186,8 +228,10 @@ func (c *Client) Events(ctx context.Context, s core.Scope, after int64) (core.Pa
 		return core.Page{}, fail(core.TransportRejected)
 	}
 	var page core.Page
+	p := pages{channel: s.ChannelID}
+	n := c.pageSize(p)
 	err := c.inChannel(ctx, s, func(name string) error {
-		w, err := c.messages(ctx, name, pageSize, url.Values{"after": {format(after)}})
+		w, err := c.messages(ctx, name, n, url.Values{"after": {format(after)}})
 		if err != nil {
 			return err
 		}
@@ -210,6 +254,7 @@ func (c *Client) Events(ctx context.Context, s core.Scope, after int64) (core.Pa
 		page.NextAfter = w.next
 		return nil
 	})
+	c.shrink(ctx, p, n, err)
 	if err != nil {
 		return core.Page{}, err
 	}
@@ -261,6 +306,8 @@ func (c *Client) Recent(ctx context.Context, s core.Scope, limit int) ([]core.Ev
 		return nil, fail(core.TransportRejected)
 	}
 	var es []core.Event
+	p := pages{s.ChannelID, true}
+	limit = min(limit, c.pageSize(p))
 	err := c.inChannel(ctx, s, func(name string) error {
 		w, err := c.messages(ctx, name, limit, url.Values{"order": {"desc"}})
 		if err != nil {
@@ -277,6 +324,7 @@ func (c *Client) Recent(ctx context.Context, s core.Scope, limit int) ([]core.Ev
 		}
 		return nil
 	})
+	c.shrink(ctx, p, limit, err)
 	if err != nil {
 		return nil, err
 	}
@@ -435,28 +483,20 @@ func (c *Client) inChannel(ctx context.Context, s core.Scope, f func(name string
 func messagesPath(name string) string { return "/v2/channels/" + url.PathEscape(name) + "/messages" }
 
 // messages reads one page. If it is too large to accept, it asks for fewer. If
-// it takes too long, the next call does. So a few huge messages can't block a
+// it takes too long, later calls do: see shrink. So huge messages can't block a
 // channel, unless a single one takes longer than the timeout.
 func (c *Client) messages(ctx context.Context, name string, limit int, query url.Values) (wireMessages, error) {
 	for {
-		most := int(c.most.Load())
-		n := min(limit, most)
-		query.Set("limit", strconv.Itoa(n))
+		query.Set("limit", strconv.Itoa(limit))
 		body, err := c.get(ctx, messagesPath(name), query)
-		large := err == error(boundedhttp.TooLarge)
-		switch {
-		case n > 1 && (large || errors.Is(err, core.TransportTimeout) && ctx.Err() == nil):
-			c.most.Store(int32(max(n/10, 1)))
-		case err == nil && n == most:
-			c.most.Store(int32(min(most*10, pageSize)))
-		}
-		if large && n > 1 {
+		if err == error(boundedhttp.TooLarge) && limit > 1 {
+			limit = max(limit/10, 1)
 			continue
 		}
 		if err != nil {
 			return wireMessages{}, transportError(err)
 		}
-		return readMessages(body, n)
+		return readMessages(body, limit)
 	}
 }
 

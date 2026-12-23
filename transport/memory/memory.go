@@ -763,6 +763,11 @@ func (t *transport) Reply(ctx context.Context, to core.Event, r core.Reply) (int
 	if err != nil {
 		return 0, err
 	}
+	if m := at(t.s.messages, to.ID); m == nil || m.channel != ch || !visible(t.me, m) {
+		return 0, refuse(core.TransportNotFound)
+	} else if m.author != to.Author.ID || m.root != to.ThreadRootID || !m.createdAt.Equal(to.CreatedAt) {
+		return 0, refuse(core.TransportRejected)
+	}
 	id, err := t.s.reply(t.me, ch, to.RootID(), to.Scope.Audience, r.Text)
 	if err != nil {
 		return 0, err
