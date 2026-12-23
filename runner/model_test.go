@@ -105,7 +105,7 @@ func TestDailyTokensWithConcurrentCalls(t *testing.T) {
 		time.Sleep(time.Until(midnight) - 1)
 		_, err = m.Chat(context.Background(), ask)
 		wantLimited(t, err, 1)
-		time.Sleep(1)
+		time.Sleep(time.Nanosecond)
 		if _, err = m.Chat(context.Background(), ask); err != nil {
 			t.Errorf("after midnight: %v", err)
 		}
