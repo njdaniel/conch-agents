@@ -2,7 +2,7 @@
 
 A planned library for building AI agents that take part in [Conch](https://github.com/njdaniel/conch), the self-hosted chat and voice platform.
 
-**Status: early development.** Nothing is usable or released yet. It is written in Go. The architecture was approved on 2026-12-22, and the code examples in the documents are sketches.
+**Status: early development.** Nothing is released, and it can't connect to a real Conch server yet: that is Milestone 2. It is written in Go.
 
 ## What it is for
 
@@ -25,6 +25,22 @@ flowchart LR
 Conch stays in charge of identity, permissions and delivery, and works fully without this project.
 
 **Only want a chatbot with a persona?** Conch plans its own worker for that, `conch-bots` ([ADR-023](https://github.com/njdaniel/conch/blob/main/docs/adr/ADR-023-server-chatbots.md)). This library is for agents with their own code.
+
+## Getting started
+
+With Go installed, run the example. It needs no network, Conch or model once Go has downloaded the modules:
+
+```sh
+go run ./examples/offline
+```
+
+It starts a pretend Conch in memory, asks an agent two questions and prints the answers. To hear a real model, use a local [Ollama](https://ollama.com):
+
+```sh
+go run ./examples/offline -ollama http://localhost:11434 -model llama3.1:8b -ask "What can you do?"
+```
+
+[examples/offline/main.go](examples/offline/main.go) shows each step of building an agent. Your own code goes in a `core.Agent`; the `runner` package decides when to call it, limits it and posts its answer. People can always send two fixed commands: `@agent model` says which model answers and where, and `@agent stop` ends earlier requests.
 
 ## Documents
 

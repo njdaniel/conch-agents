@@ -1,6 +1,6 @@
 # Architecture
 
-**Status: accepted on 2026-12-22, not built.** The owner's decisions are in [DECISIONS.md](DECISIONS.md).
+**Status: accepted on 2026-12-22.** The parts of Milestone 1 are built, except the optional Anthropic provider. The real Conch transport (Milestone 2) and everything later aren't. The owner's decisions are in [DECISIONS.md](DECISIONS.md).
 
 Sources are pinned: Conch at [`90e9dde`](https://github.com/njdaniel/conch/tree/90e9dde220b517eb9ecb58e323320be0ae1c2399) and Conch RPG at [`91dc2a3`](https://github.com/njdaniel/conch-rpg/tree/91dc2a3d370c9f20e16a6ccd2bfa79b7d0ce41e0), both read on 2026-12-21.
 
@@ -162,9 +162,9 @@ sequenceDiagram
     R->>R: drop own, agent, removed and scoped messages, then check trigger and age
     R->>S: claim (scope, message id)
     S-->>R: claimed, or already handled
-    R->>R: rate and budget checks, then bound context to the invoker
+    R->>R: size and rate checks, then bound context to the invoker
     R->>A: invocation
-    A->>M: bounded request
+    A->>M: bounded request, after its tokens are reserved in the daily budget
     M-->>A: text and usage
     A-->>R: reply, or nothing
     R->>R: neutralize mentions, strip control characters, cap length
@@ -180,6 +180,14 @@ sequenceDiagram
 - a temporary failure *before* the claim (Conch or the state store is unavailable) leaves the cursor in place, and the channel backs off and tries again;
 - any failure *after* the claim finishes the event as `failed` and moves on;
 - an event that can't be parsed is logged by id and skipped, so it can't block the channel.
+
+**Reading doesn't wait for answering.** Each channel has a reader and a worker. The reader takes messages into a queue, and handles `stop` commands before it: so they end a model call that is still running. The worker answers one message at a time. The cursor passes a message only when everything before it is done, in whatever order that happens, so later kinds of work can wait without holding the channel. [core/commands.go](../core/commands.go) says who may stop whose request.
+
+**After a restore.** If Conch confirms that the last message read is gone and only older ones are left, the server was restored from a backup. The claims past that point are forgotten, because the ids will be used again. Messages posted between the restore and its discovery, usually within a minute, aren't answered. A restore isn't noticed if the channel has already grown past the old position.
+
+**First start.** A channel with no stored cursor starts after its newest message, so nothing from before is answered.
+
+**A transport must not hide what it can't read.** It reports such a message as an event with only its id. The loop guard treats that as a gap; it can't see a message that is silently missing.
 
 ## 5. Interfaces
 
