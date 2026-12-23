@@ -3,7 +3,7 @@
 TOOL := go tool -modfile=tools/go.mod
 GOFILES = $(shell git ls-files -co --exclude-standard -- '*.go' ':!benchmarks')
 
-.PHONY: check fmt vet imports staticcheck vuln test conch test-conch
+.PHONY: check fmt vet imports staticcheck vuln test conch test-conch test-live
 
 check: fmt vet imports staticcheck vuln test
 
@@ -32,3 +32,7 @@ conch:
 
 test-conch: conch
 	CONCH_SRC=$(CURDIR)/.conch CONCH_SRC_REQUIRED=1 go test -race ./...
+
+# The same client against a real, disposable Conch built from that checkout.
+test-live: conch
+	CONCH_SRC=$(CURDIR)/.conch CONCH_LIVE=1 go test -race -count=1 -timeout 5m ./livetest

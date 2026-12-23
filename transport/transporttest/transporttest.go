@@ -24,11 +24,6 @@ import (
 // is a member of every channel.
 type Conch interface {
 	AddPrincipal(name string, kind core.Kind) int64
-	// AddGuest adds a person who may see only what is posted to one channel
-	// from now on.
-	AddGuest(channelID int64, name string) int64
-	// ConvertGuest makes a guest an ordinary person, who keeps their bound.
-	ConvertGuest(guestID int64)
 	AddChannel(name string) int64
 	RenameChannel(channelID int64, name string)
 	Join(channelID, principalID int64)
@@ -50,6 +45,18 @@ type Conch interface {
 	PostReply(channelID, authorID, rootID int64, text string) int64
 	Edit(messageID int64, text string)
 	Remove(messageID int64)
+}
+
+// GuestHost is a Conch that admits guests. Without it, Run skips the tests of
+// them, because Conch has had no guests since 2026-10-30. The limits that the
+// tests check still matter: records of earlier guests remain.
+type GuestHost interface {
+	Conch
+	// AddGuest adds a person who may see only what is posted to one channel
+	// from now on.
+	AddGuest(channelID int64, name string) int64
+	// ConvertGuest makes a guest an ordinary person, who keeps their bound.
+	ConvertGuest(guestID int64)
 }
 
 // ReplyLoser is a Conch that can also lose its answers, for example through a
@@ -153,6 +160,16 @@ func (w *world) resolve(tr core.Transport, name string) core.Scope {
 		w.t.Fatalf("Resolve: %v", err)
 	}
 	return s
+}
+
+// guests skips the test if the server has none.
+func (w *world) guests() GuestHost {
+	w.t.Helper()
+	g, ok := w.conch.(GuestHost)
+	if !ok {
+		w.t.Skip("this server admits no guests")
+	}
+	return g
 }
 
 // post posts to the whole channel as alice.
@@ -405,7 +422,7 @@ func editedAndRemoved(t *testing.T, w *world) {
 
 func membersAndGuests(t *testing.T, w *world) {
 	root := w.post("before the guest")
-	guest := w.conch.AddGuest(w.channel, "visitor")
+	guest := w.guests().AddGuest(w.channel, "visitor")
 	outsider := w.conch.AddPrincipal("outsider", core.KindHuman)
 	oldThread := w.conch.PostReply(w.channel, w.alice, root, "new reply in the old thread")
 	greeting := w.conch.Post(w.channel, guest, core.ChannelAudience, "hello")
@@ -449,8 +466,8 @@ func membersAndGuests(t *testing.T, w *world) {
 // The bound outlasts the visit, so it applies to people who aren't guests.
 func convertedGuest(t *testing.T, w *world) {
 	root := w.post("before the guest")
-	guest := w.conch.AddGuest(w.channel, "visitor")
-	w.conch.ConvertGuest(guest)
+	guest := w.guests().AddGuest(w.channel, "visitor")
+	w.guests().ConvertGuest(guest)
 	greeting := w.get(w.conch.Post(w.channel, guest, core.ChannelAudience, "hello"))
 
 	members, err := w.agent.Members(ctx(t), w.scope)

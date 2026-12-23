@@ -35,3 +35,5 @@ jobs:
       - run: make check
       - name: Fixture tests against the pinned Conch
         run: make test-conch
+      - name: Live tests against the pinned Conch
+        run: make test-live
