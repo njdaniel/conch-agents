@@ -76,7 +76,7 @@ func execAll(tx *sql.Tx, statements ...string) error {
 
 // components returns the library's components followed by the application's.
 func (c Config) components() ([]Component, error) {
-	all := []Component{library}
+	all := []Component{library, budget}
 	seen := map[string]bool{}
 	for _, a := range c.Components {
 		if a.Name == "" || strings.HasPrefix(a.Name, reserved) || seen[a.Name] || len(a.Steps) == 0 {

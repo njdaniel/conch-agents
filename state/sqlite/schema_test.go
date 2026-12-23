@@ -39,7 +39,7 @@ func TestComponentsUpgradeSeparately(t *testing.T) {
 	two := ddl(`ALTER TABLE app ADD COLUMN y INTEGER`)
 	cfg.Components = []Component{{Name: "app", Steps: []func(*sql.Tx) error{one}}}
 	s := mustOpen(t, path, cfg)
-	wantVersions(t, s, map[string]int{library.Name: 1, "app": 1})
+	wantVersions(t, s, map[string]int{budget.Name: 1, library.Name: 1, "app": 1})
 	claim(t, s, 5, true)
 	execSQL(t, s.DB(), `INSERT INTO app VALUES (1)`)
 	mustClose(t, s)
@@ -51,7 +51,7 @@ func TestComponentsUpgradeSeparately(t *testing.T) {
 	old := cfg
 	cfg.Components = []Component{{Name: "app", Steps: []func(*sql.Tx) error{one, two}}}
 	s = mustOpen(t, path, cfg)
-	wantVersions(t, s, map[string]int{library.Name: 1, "app": 2})
+	wantVersions(t, s, map[string]int{budget.Name: 1, library.Name: 1, "app": 2})
 	claim(t, s, 5, false)
 	execSQL(t, s.DB(), `UPDATE app SET y = x`)
 	mustClose(t, s)
@@ -66,7 +66,7 @@ func TestComponentsUpgradeSeparately(t *testing.T) {
 	t.Run("library", func(t *testing.T) {
 		withLibrary(t, v1, ddl(`CREATE TABLE conch_agents_later (x INTEGER) STRICT`))
 		s := mustOpen(t, path, cfg)
-		wantVersions(t, s, map[string]int{library.Name: 2, "app": 2})
+		wantVersions(t, s, map[string]int{budget.Name: 1, library.Name: 2, "app": 2})
 		claim(t, s, 5, false)
 		claim(t, s, 6, true)
 		mustClose(t, s)
@@ -106,7 +106,7 @@ func TestFailedUpgradeChangesNothing(t *testing.T) {
 		t.Errorf("backups: %v", b)
 	}
 	s = mustOpen(t, path, testConfig())
-	wantVersions(t, s, map[string]int{library.Name: 1})
+	wantVersions(t, s, map[string]int{budget.Name: 1, library.Name: 1})
 	claim(t, s, 5, false)
 	execSQL(t, s.DB(), `CREATE TABLE app (x)`) // fails if the first step's table were left
 }
@@ -122,7 +122,7 @@ func TestStepThatHidesARollback(t *testing.T) {
 		return nil
 	}}}}
 	wantOpenError(t, path, cfg, core.StateUnavailable)
-	wantVersions(t, mustOpen(t, path, testConfig()), map[string]int{library.Name: 1})
+	wantVersions(t, mustOpen(t, path, testConfig()), map[string]int{budget.Name: 1, library.Name: 1})
 }
 
 func TestTriggers(t *testing.T) {
@@ -133,7 +133,7 @@ func TestTriggers(t *testing.T) {
 		ddl(`CREATE TRIGGER fine AFTER INSERT ON app BEGIN DELETE FROM app WHERE x < 0; END`),
 	}}}
 	s := mustOpen(t, path, cfg)
-	wantVersions(t, s, map[string]int{library.Name: 1, "app": 2})
+	wantVersions(t, s, map[string]int{budget.Name: 1, library.Name: 1, "app": 2})
 	mustClose(t, s)
 
 	const bad = `CREATE TRIGGER bad AFTER INSERT ON conch_agents_claims
