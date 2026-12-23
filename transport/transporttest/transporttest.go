@@ -83,7 +83,8 @@ func Run(t *testing.T, start func(*testing.T) Conch) {
 		{"pages", pages},
 		{"recent", recent},
 		{"edited and removed", editedAndRemoved},
-		{"members and guests", membersAndGuests},
+		{"members", members},
+		{"guests", guests},
 		{"converted guest", convertedGuest},
 		{"author who left", authorWhoLeft},
 		{"not a member", notAMember},
@@ -420,24 +421,26 @@ func editedAndRemoved(t *testing.T, w *world) {
 	w.wantNewest("a reply")
 }
 
-func membersAndGuests(t *testing.T, w *world) {
-	root := w.post("before the guest")
-	guest := w.guests().AddGuest(w.channel, "visitor")
-	outsider := w.conch.AddPrincipal("outsider", core.KindHuman)
-	oldThread := w.conch.PostReply(w.channel, w.alice, root, "new reply in the old thread")
-	greeting := w.conch.Post(w.channel, guest, core.ChannelAudience, "hello")
-
-	members, err := w.agent.Members(ctx(t), w.scope)
+// members reads the member list by id.
+func (w *world) members() map[int64]core.Principal {
+	w.t.Helper()
+	list, err := w.agent.Members(ctx(w.t), w.scope)
 	if err != nil {
-		t.Fatal(err)
+		w.t.Fatal(err)
 	}
 	byID := map[int64]core.Principal{}
-	for _, m := range members {
+	for _, m := range list {
 		if _, twice := byID[m.ID]; twice {
-			t.Errorf("member %d is listed twice", m.ID)
+			w.t.Errorf("member %d is listed twice", m.ID)
 		}
 		byID[m.ID] = m
 	}
+	return byID
+}
+
+func members(t *testing.T, w *world) {
+	outsider := w.conch.AddPrincipal("outsider", core.KindHuman)
+	byID := w.members()
 	for id, kind := range map[int64]core.Kind{w.alice: core.KindHuman, w.bob: core.KindHuman, w.agentID: core.KindAgent, w.witnessID: core.KindAgent} {
 		if m := byID[id]; m.ID != id || m.Kind != kind || m.Name == "" || m.Guest || m.HistoryAfter != nil {
 			t.Errorf("member %d = %v, want an unlimited %v", id, m, kind)
@@ -446,7 +449,19 @@ func membersAndGuests(t *testing.T, w *world) {
 	if _, listed := byID[outsider]; listed {
 		t.Error("someone outside the channel is listed")
 	}
+	w.conch.Leave(w.channel, w.bob)
+	if _, listed := w.members()[w.bob]; listed {
+		t.Error("someone who left is listed")
+	}
+}
 
+func guests(t *testing.T, w *world) {
+	root := w.post("before the guest")
+	guest := w.guests().AddGuest(w.channel, "visitor")
+	oldThread := w.conch.PostReply(w.channel, w.alice, root, "new reply in the old thread")
+	greeting := w.conch.Post(w.channel, guest, core.ChannelAudience, "hello")
+
+	byID := w.members()
 	g := byID[guest]
 	if g.Kind != core.KindHuman || !g.Guest || g.HistoryAfter == nil || *g.HistoryAfter != root {
 		t.Fatalf("guest = %v, want one bounded at %d", g, root)

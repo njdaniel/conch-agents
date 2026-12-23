@@ -26,6 +26,8 @@ func TestTransport(t *testing.T) {
 	})
 }
 
+var _ transporttest.GuestHost = (*memory.Server)(nil) // or the suite would skip guests
+
 // table is a channel with an agent and a person in it.
 type table struct {
 	*memory.Server

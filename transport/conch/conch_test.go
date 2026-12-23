@@ -57,6 +57,8 @@ type overHTTP struct {
 	url string
 }
 
+var _ transporttest.GuestHost = overHTTP{} // or the suite would skip guests
+
 func (o overHTTP) Connect(id int64) core.Transport { return connect(o.t, o.url, o.Token(id)) }
 
 func TestSuite(t *testing.T) {

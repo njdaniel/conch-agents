@@ -2,6 +2,7 @@ package livetest
 
 import (
 	"errors"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -178,7 +179,7 @@ const crashBy = "LIVETEST_CRASH_BY"
 
 // cleanup ends a test process in several ways and checks that nothing is left.
 func cleanup(t *testing.T, bin string) {
-	for _, by := range []string{"success", "failure", "panic", "exit", "kill"} {
+	for _, by := range []string{"success", "failure", "panic", "exit", "kill", "kill during start", "kill during stop"} {
 		t.Run(by, func(t *testing.T) {
 			temp := t.TempDir()
 			cmd := exec.Command(os.Args[0], "-test.run=^TestCrash$", "-test.v")
@@ -232,13 +233,32 @@ func TestCrash(t *testing.T) {
 	case "exit":
 		os.Exit(3)
 	case "kill":
-		self, err := os.FindProcess(os.Getpid())
-		if err != nil {
-			t.Fatal(err)
-		}
-		self.Kill()
-		select {}
+		killSelf(t)
+	case "kill during start":
+		w.Stop()
+		w.dieAfter(t, "start "+w.address)
+	case "kill during stop":
+		w.dieAfter(t, "stop")
 	}
+}
+
+// dieAfter gives the keeper an order and dies before it can answer.
+func (w table) dieAfter(t *testing.T, order string) {
+	w.keeper.out.Close()
+	if _, err := io.WriteString(w.keeper.in, order+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond) // the answer meets a closed pipe
+	killSelf(t)
+}
+
+func killSelf(t *testing.T) {
+	self, err := os.FindProcess(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	self.Kill()
+	select {}
 }
 
 // A test that can't run must say so in CI, not pass.

@@ -53,7 +53,7 @@ func Build(t testing.TB) string {
 	dir := newKeeper(t).dir
 	cmd := exec.CommandContext(t.Context(), "go", "build", "-o", dir, "./cmd/conchd", "./cmd/conch")
 	cmd.Dir = src
-	cmd.Env = append(os.Environ(), "GOFLAGS=", "GOWORK=off")
+	cmd.Env = append(os.Environ(), "GOFLAGS=", "GOWORK=off", "TMPDIR="+dir)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build Conch: %v\n%s", err, out)
 	}
@@ -63,14 +63,18 @@ func Build(t testing.TB) string {
 // keeper is a shell that owns a directory and the server running in it. When
 // its input ends, it kills the server and deletes the directory. The input ends
 // even if the test process is killed, when no cleanup of its own would run.
+//
+// The shell must outlive every signal that the test process gets, and a broken
+// pipe when that process is gone before an answer.
 type keeper struct {
 	dir     string
+	out     io.Closer
 	in      io.WriteCloser
 	answers chan string
 }
 
 const keeperScript = `
-trap '' INT TERM HUP
+trap '' INT TERM HUP QUIT PIPE
 dir=$1 pid=
 while read -r order address; do
 	case $order in
@@ -79,7 +83,7 @@ while read -r order address; do
 		pid=$!
 		echo started ;;
 	stop)
-		kill "$pid"
+		kill -9 "$pid"
 		wait "$pid"
 		pid=
 		echo stopped ;;
@@ -98,6 +102,9 @@ func newKeeper(t testing.TB, args ...string) *keeper {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if dir, err = filepath.Abs(dir); err != nil { // TMPDIR may be relative
+		t.Fatal(err)
+	}
 	cmd := exec.Command("/bin/sh", append([]string{"-c", keeperScript, "keeper", dir}, args...)...)
 	in, err := cmd.StdinPipe()
 	if err != nil {
@@ -111,7 +118,7 @@ func newKeeper(t testing.TB, args ...string) *keeper {
 		os.RemoveAll(dir)
 		t.Fatalf("start the keeper: %v", err)
 	}
-	k := &keeper{dir: dir, in: in, answers: make(chan string, 1)}
+	k := &keeper{dir: dir, in: in, out: out, answers: make(chan string, 1)}
 	go func() {
 		defer close(k.answers)
 		for s := bufio.NewScanner(out); s.Scan(); {
@@ -233,7 +240,10 @@ func (s *Server) start(address string) {
 	s.t.Fatalf("conchd didn't start on %s:\n%s", address, out)
 }
 
-// Stop stops the server and keeps its data for Restart.
+// Stop kills the server, as a crash would, and keeps its data for Restart.
+//
+// Until then its address is free. If another program takes it, an agent that
+// keeps trying sends its token there. That token is worth nothing elsewhere.
 func (s *Server) Stop() {
 	s.t.Helper()
 	s.keeper.order(s.t, "stop", "stopped")
