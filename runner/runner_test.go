@@ -187,9 +187,11 @@ var errDied = &core.TransportError{Kind: core.TransportUnavailable}
 // on the same state file. There is never a second reply, and there always is one
 // if nothing had been claimed.
 func TestCrashAtEveryStep(t *testing.T) {
-	crashed := map[string]int{}
-	for at := 1; ; at++ {
-		reached := ""
+	ops := []string{"identity", "resolve", "events", "members", "recent", "claim", "reserve", "chat", "settle", "reply", "finish", "set cursor"}
+	// The reader and the worker run at the same time, so the order of all steps
+	// can differ. So crash at the nth step of each sort, until there is none.
+	for i, n := 0, 1; i < 2*len(ops) && !t.Failed(); n++ {
+		target, reached := []string{"before ", "after "}[i%2]+ops[i/2], ""
 		synctest.Test(t, func(t *testing.T) {
 			w := newWorld(t)
 			path := statePath(t)
@@ -207,10 +209,12 @@ func TestCrashAtEveryStep(t *testing.T) {
 					if when == "after" && op == "claim" {
 						claimed = true
 					}
-					if steps++; steps == at {
-						dead, reached = true, when+" "+op
-						if kill != nil {
-							kill()
+					if when+" "+op == target {
+						if steps++; steps == n {
+							dead, reached = true, target
+							if kill != nil {
+								kill()
+							}
 						}
 					}
 					if dead {
@@ -253,26 +257,23 @@ func TestCrashAtEveryStep(t *testing.T) {
 			stop := w.start()
 			settle(time.Minute)
 			w.wantStopped(stop, nil)
-			n := len(w.replies(id))
-			if n > 1 || (!claimed && n != 1) || (claimed && n != before) {
-				t.Errorf("crash %s: %d replies, %d before the restart, claimed %v", reached, n, before, claimed)
+			after := len(w.replies(id))
+			if after > 1 || (!claimed && after != 1) || (claimed && after != before) {
+				t.Errorf("crash %s, number %d: %d replies, %d before the restart, claimed %v", target, n, after, before, claimed)
 			}
 			if calls := len(model.Requests()); calls > 1 {
-				t.Errorf("crash %s: %d model calls", reached, calls)
+				t.Errorf("crash %s, number %d: %d model calls", target, n, calls)
 			}
 			w.wantCursor(int64(len(w.all())))
 			if err := file.Close(); err != nil {
 				t.Fatal(err)
 			}
 		})
-		if reached == "" || t.Failed() {
-			break
-		}
-		crashed[reached]++
-	}
-	for _, op := range []string{"events", "members", "recent", "claim", "reserve", "chat", "settle", "reply", "finish", "set cursor"} {
-		if crashed["before "+op] == 0 || crashed["after "+op] == 0 {
-			t.Errorf("no crash around %q: %v", op, crashed)
+		if reached == "" {
+			if n == 1 {
+				t.Errorf("there was no step %q", target)
+			}
+			i, n = i+1, 0
 		}
 	}
 }
@@ -419,9 +420,7 @@ func TestFailureAfterTheClaimIsFinal(t *testing.T) {
 				settle(time.Minute)
 				w.wantReplies(first)
 				w.wantReplies(second, "second")
-				if err := w.store.Finish(w.scope(), first, tt.want, 0); err != nil {
-					t.Errorf("the outcome wasn't %v", tt.want)
-				}
+				w.wantOutcome(first, tt.want)
 				w.wantStopped(stop, nil)
 			})
 		})
@@ -444,9 +443,7 @@ func TestLostReplyIsNotPostedAgain(t *testing.T) {
 			stop = w.start()
 			settle(5 * time.Minute)
 			w.wantReplies(id, "re: \uff20bot hi")
-			if err := w.store.Finish(w.scope(), id, core.OutcomeFailed, 0); err != nil {
-				t.Error("the outcome wasn't failed")
-			}
+			w.wantOutcome(id, core.OutcomeFailed)
 			w.wantStopped(stop, nil)
 		})
 	}
@@ -667,6 +664,12 @@ func (s switching) Events(ctx context.Context, sc core.Scope, after int64) (core
 }
 func (s switching) Recent(ctx context.Context, sc core.Scope, n int) ([]core.Event, error) {
 	return (*s.to.Load()).Recent(ctx, sc, n)
+}
+func (s switching) Event(ctx context.Context, sc core.Scope, id int64) (*core.Event, error) {
+	return (*s.to.Load()).Event(ctx, sc, id)
+}
+func (s switching) Members(ctx context.Context, sc core.Scope) ([]core.Principal, error) {
+	return (*s.to.Load()).Members(ctx, sc)
 }
 func (s switching) Reply(ctx context.Context, e core.Event, r core.Reply) (int64, error) {
 	return (*s.to.Load()).Reply(ctx, e, r)

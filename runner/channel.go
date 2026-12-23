@@ -25,9 +25,12 @@ type channel struct {
 	log   *slog.Logger
 
 	// Only the reader uses these.
-	after   int64 // where the next page starts
-	newest  int64 // the last message read
-	suspect bool  // a read failed, so Conch may have been restored since
+	after   int64     // where the next page starts
+	newest  int64     // the last message read
+	suspect bool      // look whether the channel's history went back
+	checked time.Time // when that was last done
+	empty   bool      // the channel has messages, but Conch shows none
+	backTo  int64     // the newest message left when the history went back, or zero
 
 	mu    sync.Mutex
 	items []*item       // oldest first, from the first that isn't done
@@ -54,7 +57,7 @@ func (c *channel) run(ctx context.Context) error {
 		found, err := c.findPlace(ctx)
 		if err == nil {
 			c.after, c.newest, c.saved = found, found, found
-			c.suspect, c.items, c.wake = false, nil, make(chan struct{}, 1)
+			c.suspect, c.empty, c.items, c.wake = true, false, nil, make(chan struct{}, 1)
 			failures = 0
 			err = c.both(ctx, c.read, c.work)
 		}
@@ -79,7 +82,11 @@ func (c *channel) both(ctx context.Context, a, b func(context.Context) error) er
 	defer cancel()
 	ended := make(chan error, 2)
 	for _, f := range []func(context.Context) error{a, b} {
-		go func() { ended <- f(ctx) }()
+		go func() {
+			err := error(panicked) // if the application ends the goroutine
+			defer func() { ended <- err }()
+			err = f(ctx)
+		}()
 	}
 	first := <-ended
 	cancel()
@@ -90,9 +97,16 @@ func (c *channel) both(ctx context.Context, a, b func(context.Context) error) er
 // findPlace returns the stored cursor. A new channel starts after its newest
 // message, because without a State nobody knows what was already answered.
 //
-// If the cursor is past the newest message, the channel's history went back: the
-// server was restored from a backup, and will use those ids again.
+// If the message at the cursor is gone and only older ones are left, the
+// channel's history went back: the server was restored from a backup, and will
+// use those ids again. What was posted between the restore and its discovery
+// isn't answered, because nobody can tell it from what was there before.
 func (c *channel) findPlace(ctx context.Context) (int64, error) {
+	if c.backTo > 0 {
+		if err := c.forget(); err != nil {
+			return 0, err
+		}
+	}
 	cursor, ok, err := c.r.c.State.Cursor(c.scope)
 	if err != nil {
 		return 0, err
@@ -109,10 +123,46 @@ func (c *channel) findPlace(ctx context.Context) (int64, error) {
 		// the claims could repeat answers, so do nothing.
 		c.log.Warn("channel looks empty", "cursor", cursor)
 	case newest < cursor:
+		if err := c.confirmGone(ctx, cursor); err != nil {
+			return 0, err
+		}
 		c.log.Warn("channel history went back", "cursor", cursor, "newest", newest)
 		return newest, c.r.c.State.ResetCursor(c.scope, newest)
 	}
 	return cursor, nil
+}
+
+// confirmGone returns nil only if Conch says that a message it once had doesn't
+// exist. One old answer must not erase claims: they stop a second reply.
+func (c *channel) confirmGone(ctx context.Context, id int64) error {
+	e, err := c.message(ctx, id)
+	if err == nil && e != nil {
+		return staleAnswer
+	}
+	return err
+}
+
+// forget makes the State fit a history that went back while the agent ran. The
+// stored cursor can be behind that point, with claims after it. Messages that
+// were waiting are recorded as dropped, because the cursor has to pass them.
+func (c *channel) forget() error {
+	for _, it := range c.items { // the reader and the worker have ended
+		if !it.done && it.event.ID <= c.backTo {
+			if err := c.drop(it.event, historyWentBack.Error()); err != nil {
+				return err
+			}
+			it.done = true
+		}
+	}
+	if err := c.r.c.State.SetCursor(c.scope, c.backTo); err != nil {
+		return err
+	}
+	if err := c.r.c.State.ResetCursor(c.scope, c.backTo); err != nil {
+		return err
+	}
+	c.log.Warn("channel history went back", "newest", c.backTo)
+	c.backTo = 0
+	return nil
 }
 
 // newestMessage returns an id, or zero for an empty channel.
@@ -120,6 +170,9 @@ func (c *channel) newestMessage(ctx context.Context) (int64, error) {
 	recent, err := c.recent(ctx, 1)
 	var id int64
 	for _, e := range recent {
+		if readable(e) && !c.inChannel(e) {
+			return 0, &core.TransportError{Kind: core.TransportScopeChanged}
+		}
 		id = max(id, e.ID)
 	}
 	return id, err
@@ -134,15 +187,49 @@ func (c *channel) recent(ctx context.Context, limit int) ([]core.Event, error) {
 // member returns someone from the current member list. If they aren't in it,
 // only the id is set, and listed is false.
 func (c *channel) member(ctx context.Context, id int64) (p core.Principal, listed bool, err error) {
-	members, err := call(ctx, func(ctx context.Context) ([]core.Principal, error) {
-		return c.r.c.Connection.transport.Members(ctx, c.scope)
-	})
+	members, err := c.members(ctx)
 	for _, m := range members {
 		if err == nil && m.ID == id {
 			return m, true, nil
 		}
 	}
 	return core.Principal{ID: id}, false, err
+}
+
+func (c *channel) members(ctx context.Context) ([]core.Principal, error) {
+	return call(ctx, func(ctx context.Context) ([]core.Principal, error) {
+		return c.r.c.Connection.transport.Members(ctx, c.scope)
+	})
+}
+
+// checkEvery is how often to look for a restore that no failure announced.
+const checkEvery = time.Minute
+
+// checkHistory looks whether the channel's history went back.
+func (c *channel) checkHistory(ctx context.Context) error {
+	newest, err := c.newestMessage(ctx)
+	if err != nil {
+		return err
+	}
+	c.checked = time.Now()
+	if newest == 0 && c.newest > 0 {
+		// Restored to nothing, or hidden from the agent. The next message
+		// tells, so keep looking.
+		if !c.empty {
+			c.log.Warn("channel looks empty", "newest", c.newest)
+		}
+		c.suspect, c.empty = true, true
+		return nil
+	}
+	if newest < c.newest {
+		if err := c.confirmGone(ctx, c.newest); err != nil {
+			return err
+		}
+		c.backTo = newest
+		return historyWentBack
+	}
+	c.suspect, c.empty = false, false
+	return nil
 }
 
 // read is the reader's loop.
@@ -178,15 +265,10 @@ func (c *channel) poll(ctx context.Context) (more bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	if c.suspect {
-		newest, err := c.newestMessage(ctx)
-		if err != nil {
+	if c.suspect || time.Since(c.checked) >= checkEvery {
+		if err := c.checkHistory(ctx); err != nil {
 			return false, err
 		}
-		if newest > 0 && newest < c.newest {
-			return false, historyWentBack
-		}
-		c.suspect = false
 	}
 	start := c.after
 	page, err := call(ctx, func(ctx context.Context) (core.Page, error) {
@@ -204,9 +286,20 @@ func (c *channel) poll(ctx context.Context) (more bool, err error) {
 	if err != nil {
 		return false, err
 	}
+	ahead, looked := c.after, time.Now()
+	if n := len(events); n > 0 {
+		ahead = events[n-1].ID
+	}
 	for _, e := range events {
 		if e.ID <= c.after {
 			continue // a repeat
+		}
+		// Taking a message can need a lookup, and a page has many messages.
+		// Don't let a stop command wait for them all.
+		if time.Since(looked) >= c.r.c.PollEvery {
+			var more []core.Event
+			more, ahead = c.lookAhead(ctx, self, ahead)
+			stops, looked = append(stops, more...), time.Now()
 		}
 		if err := c.take(ctx, self, e, stops); err != nil {
 			return false, err
@@ -215,7 +308,29 @@ func (c *channel) poll(ctx context.Context) (more bool, err error) {
 	}
 	// NextAfter passes messages that the page left out. It is never stored.
 	c.after = max(c.after, page.NextAfter)
-	return page.NextAfter > start, c.saveCursor()
+	// A page without news is no reason to hurry, even if it promises more.
+	return len(events) > 0 && page.NextAfter > start, c.saveCursor()
+}
+
+// lookAhead obeys stop commands that came after the page being taken. The
+// messages will be read again in their turn. It returns the commands, and how
+// far it looked.
+func (c *channel) lookAhead(ctx context.Context, self core.Principal, after int64) ([]core.Event, int64) {
+	page, err := call(ctx, func(ctx context.Context) (core.Page, error) {
+		return c.r.c.Connection.transport.Events(ctx, c.scope, after)
+	})
+	if err != nil {
+		return nil, after // reading them in their turn will show the error
+	}
+	stops, err := c.stopCommands(ctx, self, page.Events)
+	c.stop(self, stops)
+	if err != nil {
+		return stops, after
+	}
+	for _, e := range page.Events {
+		after = max(after, e.ID)
+	}
+	return stops, after
 }
 
 // readable reports whether the transport understood a message.
@@ -231,25 +346,36 @@ func (c *channel) inChannel(e core.Event) bool {
 	return e.Scope == c.scope
 }
 
-// stopCommands returns the stop commands among events, with their authors from
-// the member list. After an error, they can only stop their own requests.
+// stopCommands returns the stop commands among events that aren't too old, with
+// their authors from the member list. Authors who aren't in it can only stop
+// their own requests, and so can everyone if the list can't be read. People's
+// commands for their own requests are obeyed before it is.
 func (c *channel) stopCommands(ctx context.Context, self core.Principal, events []core.Event) ([]core.Event, error) {
 	var stops []core.Event
-	var failed error
 	for _, e := range events {
-		if !readable(e) || !c.inChannel(e) || c.r.c.Rules.Command(self, e.Text) != core.CommandStop {
+		if !readable(e) || !c.inChannel(e) || c.r.c.Rules.Command(self, e.Text) != core.CommandStop ||
+			c.r.c.Rules.Decide(self, core.TriggerInput{Event: e, Now: time.Now()}) == core.IgnoredTooOld {
 			continue
 		}
-		p, listed, err := c.member(ctx, e.Author.ID)
-		if listed {
-			e.Author = p
-		} else {
-			e.Author.Guest = true
-		}
-		failed = cmp.Or(failed, err)
+		e.Author.Guest = true
 		stops = append(stops, e)
 	}
-	return stops, failed
+	if len(stops) == 0 {
+		return nil, nil
+	}
+	c.stop(self, stops)
+	members, err := c.members(ctx) // once, however many commands there are
+	if err != nil {
+		return stops, err
+	}
+	for i := range stops {
+		for _, m := range members {
+			if m.ID == stops[i].Author.ID {
+				stops[i].Author = m
+			}
+		}
+	}
+	return stops, nil
 }
 
 // stop ends the work that these commands cover, unless it is already posting.

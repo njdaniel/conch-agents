@@ -169,23 +169,25 @@ Framework controls that apply to Milestone 1. Rows with no Milestone 1 test say 
 
 | Threat | Control | Tests |
 |---|---|---|
-| T1 | Nonce envelope, tag removal, fixed rules | `core`: `TestInjectionCorpus`, `TestPromptLayout`, `TestRemoveTags`, `TestLookalikesHaveOneMeaning`, `TestSafetyRulesCantBeRemoved`, `TestNewPromptRefuses`, `FuzzBuild`, `FuzzRemoveTags` |
-| T1 | Output can't mention people, and is cleaned and capped | `core`: `TestCleanReply`, `TestCleanReplyAgainstConchMentions`, `TestCleanTextDropsInvisible`, `TestCutReplySaysSo`, `FuzzCleanReply`; `runner`: `TestAnswersOnceInTheThread` |
+| T1 | Nonce envelope, tag removal, fixed rules | `core`: `TestInjectionCorpus`, `TestPromptLayout`, `TestRemoveTags`, `TestLookalikesHaveOneMeaning`, `TestSafetyRulesCantBeRemoved`, `TestNewPromptRefuses`, `FuzzBuild`, `FuzzRemoveTags`; `runner`: `TestPromptNonceIsNew` |
+| T1 | Output can't mention people, and is cleaned and capped | `core`: `TestCleanReply`, `TestCleanReplyAgainstConchMentions`, `TestCleanTextDropsInvisible`, `TestCutReplySaysSo`, `FuzzCleanReply`; `runner`: `TestAnswersOnceInTheThread`, `TestAnswerAtTheLengthLimitSaysSo` |
 | T2 | One invocation stays in one scope | `core`: `TestScopesNeverMix`, `TestScopeKey`; `runner`: `TestPromptHoldsOnlyWhatTheAskerCanSee`; `state/statetest`: `Run`; `transport/memory`: `TestTwoCommunitiesReuseIDs` |
-| T2 | History bound, guests, people who left | `core`: `TestCanSee`, `TestHistoryBound`, `TestBoundContext`; `runner`: `TestPromptHoldsOnlyWhatTheAskerCanSee`, `TestPromptForSomebodyWhoLeft` |
-| T2 | Recreated and renamed channels | `runner`: `TestRefusalsEndTheAgent`; `state/sqlite`: `TestRenamedChannelKeepsItsState`, `TestOpenRefusesAnotherOwner` |
-| T3 | Only an agent's credential starts, and it stays the same one | `runner`: `TestOnlyAnAgentsCredentialStarts`, `TestIdentityIsCheckedAgain` |
+| T2 | History bound, guests, people who left | `core`: `TestCanSee`, `TestHistoryBound`, `TestBoundContext`; `runner`: `TestPromptHoldsOnlyWhatTheAskerCanSee`, `TestPromptForSomebodyWhoLeft`, `TestAgentGetsBoundedContext` |
+| T2 | Recreated and renamed channels | `runner`: `TestRefusalsEndTheAgent`, `TestMessageOfAnotherChannelEndsThisOne`; `state/sqlite`: `TestRenamedChannelKeepsItsState`, `TestOpenRefusesAnotherOwner` |
+| T3 | Only an agent's credential starts, and it stays the same one | `runner`: `TestOnlyAnAgentsCredentialStarts`, `TestIdentityIsCheckedAgain`, `TestAnotherIdentityEndsTheAgent` |
 | T3 | No call to an admin or approval route | `core.Transport` has no such method. The allowlist of routes is tested with the real transport, in Milestone 2 |
 | T4 | Models get no tools | `core.ChatRequest` has no field for them |
 | T5, T7 | No text, name, prompt or key in logs or state | `runner`: `TestNoTextOrSecretIsLoggedOrStored`; `core`: `TestTextIsNotPrinted`, `TestPromptTypesPrintNoText`, `TestErrorsCannotHoldText`; `state/sqlite`: `TestNoTextIsStored`; `secret`: `TestSecretIsRedacted`, `TestReflectionFindsNoText` |
 | T6 | Hostile provider responses | `internal/boundedhttp`: `TestEndlessBodyStopsAtLimit`, `TestDeadlineCoversDripping`, `TestMalformedAnswers`, `TestCompressedBodyIsNotExpanded`, `TestRedirectsAreNotFollowed`; `provider`: `TestFailures` |
-| T6 | A revoked credential stops the agent | `runner`: `TestRefusalsEndTheAgent` |
+| T6 | A revoked credential stops the agent | `runner`: `TestRefusalsEndTheAgent`, `TestRefusedCredentialEndsEveryChannel` |
 | T7 | Secret files, and keys kept to one host | `secret`: `TestFilePermissions`, `TestPermissionsAreOfTheOpenedFile`; `provider/openai`: `TestRedirectKeepsTheKey`, `TestTraceCannotSeeTheKey` |
-| T8 | Agents ignored by default, and a cap on turns | `core`: `TestTriggerVectors`, `TestTwoAgentsStop`, `TestDoubtfulMessageIsNotAPerson`; `runner`: `TestAgentsAreIgnoredByDefault`, `TestTwoAgentsStop`, `TestUnbroken` |
-| T9 | At most one reply, across crashes and lost answers | `runner`: `TestCrashAtEveryStep`, `TestLostReplyIsNotPostedAgain`, `TestFailureAfterTheClaimIsFinal`, `TestStrangePages`, `TestHistoryWentBack`; `state/sqlite`: `TestKilledAtEveryStep`, `TestKilledAtAnyMoment` |
+| T8 | Agents ignored by default, and a cap on turns | `core`: `TestTriggerVectors`, `TestTwoAgentsStop`, `TestDoubtfulMessageIsNotAPerson`; `runner`: `TestAgentsAreIgnoredByDefault`, `TestTwoAgentsStop`, `TestUnbroken`, `TestGapHidesThePerson` |
+| T9 | At most one reply, across crashes and lost answers | `runner`: `TestCrashAtEveryStep`, `TestLostReplyIsNotPostedAgain`, `TestFailureAfterTheClaimIsFinal`, `TestStrangePages`, `TestNoClaimDuringShutdown`; `state/sqlite`: `TestKilledAtEveryStep`, `TestKilledAtAnyMoment` |
+| T9 | Edited and removed messages are read again before the claim | `runner`: `TestMessageThatChangedWhileItWaited`, `TestMessageIsReadAgain`, `TestFailedRootLookupIsRetried` |
+| T9 | Channel history that went backwards, and answers that only look like it | `runner`: `TestHistoryWentBack`, `TestRestoredToAnEmptyChannel`, `TestRestoredToAfterTheCursor`, `TestStaleAnswerKeepsTheClaims`, `TestEmptyChannelKeepsTheClaims` |
 | T9 | One process per state file | `state/sqlite`: `TestSecondProcessIsRefused`, `TestLostConnectionEndsTheStore`, `TestHardLinkIsRefused`, `TestUndurableDatabaseIsRefused` |
 | T10 | Limits on work, rate and size | `core`: `TestLimitsAreRequired`, `TestRateWindow`, `TestBackoff`; `runner`: `TestLimitsOnMessages`, `TestConcurrencyLimit`, `TestRetryAfterIsHonoured`, `TestProviderIsLeftAloneWhenItAsks` |
-| T10 | Daily token cap | `core`: `TestChargeTokens`, `TestDay`; `state/statetest`: `RunBudget`; `state/sqlite`: `TestBudgetSurvivesARestart`; `runner`: `TestDailyTokensWithConcurrentCalls`, `TestDailyTokensSurviveARestart`, `TestCallOverMidnight`, `TestFailedCallStaysCharged` |
-| T10 | People can stop work, and shutdown ends it | `core`: `TestCommand`, `TestMayStop`; `runner`: `TestStopWhileTheModelIsRunning`, `TestStopOnTheSamePageComesFirst`, `TestWhoCanStop`, `TestStopJustBeforePosting`, `TestShutdownAndDeadlineCancelWork` |
+| T10 | Daily token cap | `core`: `TestChargeTokens`, `TestDay`; `state/statetest`: `RunBudget`; `state/sqlite`: `TestBudgetSurvivesARestart`; `runner`: `TestDailyTokensWithConcurrentCalls`, `TestDailyTokensSurviveARestart`, `TestCallOverMidnight`, `TestFailedCallStaysCharged`, `TestUnderreportedUsageIsCharged` |
+| T10 | People can stop work, and shutdown ends it | `core`: `TestCommand`, `TestMayStop`; `runner`: `TestStopWhileTheModelIsRunning`, `TestStopOnTheSamePageComesFirst`, `TestWhoCanStop`, `TestStopJustBeforePosting`, `TestStopAfterTheClaim`, `TestStopIsNotHeldUp`, `TestStopWithoutTheMemberList`, `TestStopBySomebodyWhoLeft`, `TestShutdownAndDeadlineCancelWork` |
 | Section 6 | Hosted models need an opt-in, and local ones are local | `provider`: `TestHostedOptIn`, `TestLocalDeclaration`, `TestLocalEndpointIsCheckedWhenDialling`; `runner`: `TestHostedModelNeedsAnOptIn`; `provider/internal/wire`: `TestCheckModel` |
 | Section 6 | Disclosure without a model call | `runner`: `TestModelCommandDoesNotCallTheModel` |

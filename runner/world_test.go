@@ -181,6 +181,21 @@ func (w *world) wantCursor(want int64) {
 	}
 }
 
+// wantOutcome checks what is stored about a message. The State refuses another
+// outcome than the stored one, but takes any if there is none yet.
+func (w *world) wantOutcome(id int64, want core.Outcome) {
+	w.t.Helper()
+	other := core.OutcomeFailed
+	if want == other {
+		other = core.OutcomeDropped
+	}
+	if w.store.Finish(w.scope(), id, other, 0) == nil {
+		w.t.Errorf("no outcome was stored for message %d", id)
+	} else if err := w.store.Finish(w.scope(), id, want, 0); err != nil {
+		w.t.Errorf("the outcome of message %d isn't %v", id, want)
+	}
+}
+
 func (w *world) wantStopped(stop func() error, want error) {
 	w.t.Helper()
 	if err := stop(); err != want {
@@ -268,6 +283,8 @@ type hookedTransport struct {
 	h hooks
 	// edit changes the events that are read.
 	edit func(*core.Event)
+	// recent, if set, replaces what Recent returns.
+	recent func([]core.Event) []core.Event
 }
 
 func (t hookedTransport) edited(es []core.Event) []core.Event {
@@ -298,6 +315,9 @@ func (t hookedTransport) Event(ctx context.Context, s core.Scope, id int64) (*co
 func (t hookedTransport) Recent(ctx context.Context, s core.Scope, n int) ([]core.Event, error) {
 	return around(t.h, "recent", func() ([]core.Event, error) {
 		es, err := t.Transport.Recent(ctx, s, n)
+		if t.recent != nil {
+			es = t.recent(es)
+		}
 		return t.edited(es), err
 	})
 }

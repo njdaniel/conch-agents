@@ -34,6 +34,7 @@ const (
 	AlreadyRun                        // Run was called twice
 
 	historyWentBack // internal: a channel must start again
+	staleAnswer     // internal: Conch's answers contradict each other
 	panicked        // internal: the application's code panicked
 )
 
@@ -46,6 +47,7 @@ var errorNames = map[Error]string{
 	BadModelLimits:   "bad_model_limits",
 	AlreadyRun:       "already_run",
 	historyWentBack:  "history_went_back",
+	staleAnswer:      "stale_answer",
 	panicked:         "panicked",
 }
 

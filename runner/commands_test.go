@@ -51,9 +51,7 @@ func TestStopWhileTheModelIsRunning(t *testing.T) {
 		w.wantReplies(command)
 		w.wantReplies(next, "ok")
 		for _, id := range []int64{running, waiting} {
-			if err := w.store.Finish(w.scope(), id, core.OutcomeDropped, 0); err != nil {
-				t.Errorf("message %d wasn't dropped", id)
-			}
+			w.wantOutcome(id, core.OutcomeDropped)
 		}
 		w.wantStopped(stop, nil)
 	})
@@ -137,6 +135,9 @@ func TestStopWhilePostingIsTooLate(t *testing.T) {
 		w.say("@bot stop")
 		settle(time.Minute)
 		w.wantReplies(id, "re: \uff20bot hi")
+		if w.store.Finish(w.scope(), id, core.OutcomeDropped, 0) == nil {
+			t.Error("no outcome was stored")
+		}
 		if err := w.store.Finish(w.scope(), id, core.OutcomeReplied, 3); err != nil {
 			t.Errorf("not recorded as replied: %v", err)
 		}

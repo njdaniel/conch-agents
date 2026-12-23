@@ -159,18 +159,33 @@ func severityOf(err error) severity {
 	return passes
 }
 
+const (
+	selfFor    = time.Minute      // how long an identity is good for
+	retryAgain = 10 * time.Second // the pause after a failed refresh
+)
+
 // me returns the agent, and asks Conch again now and then: its name can change,
-// and mentions depend on that.
+// and mentions depend on that. If Conch can't be asked, the last answer still
+// serves, so that people can stop work.
 func (r *Runner) me(ctx context.Context) (core.Principal, error) {
 	r.mu.Lock()
-	self, due := r.self, time.Since(r.selfAt) >= time.Minute
+	self, due := r.self, time.Since(r.selfAt) >= selfFor
 	r.mu.Unlock()
 	if !due {
 		return self, nil
 	}
 	now, err := call(ctx, r.c.Connection.transport.Identity)
 	if err != nil {
-		return core.Principal{}, err
+		if severityOf(err) != passes {
+			return core.Principal{}, err
+		}
+		if ctx.Err() == nil {
+			r.log.Warn("identity not refreshed", "code", code(err))
+		}
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.selfAt = time.Now().Add(max(retryAgain, core.Backoff(1, retryAfter(err))) - selfFor)
+		return self, nil
 	}
 	if now.ID != self.ID {
 		return core.Principal{}, IdentityChanged

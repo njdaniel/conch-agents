@@ -183,6 +183,8 @@ sequenceDiagram
 
 **Reading doesn't wait for answering.** Each channel has a reader and a worker. The reader takes messages into a queue, and handles `stop` commands before it: so they end a model call that is still running. The worker answers one message at a time. The cursor passes a message only when everything before it is done, in whatever order that happens, so later kinds of work can wait without holding the channel. [core/commands.go](../core/commands.go) says who may stop whose request.
 
+**After a restore.** If Conch confirms that the last message read is gone and only older ones are left, the server was restored from a backup. The claims past that point are forgotten, because the ids will be used again. Messages posted between the restore and its discovery, usually within a minute, aren't answered. A restore isn't noticed if the channel has already grown past the old position.
+
 **First start.** A channel with no stored cursor starts after its newest message, so nothing from before is answered.
 
 **A transport must not hide what it can't read.** It reports such a message as an event with only its id. The loop guard treats that as a gap; it can't see a message that is silently missing.

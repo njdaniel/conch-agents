@@ -42,7 +42,7 @@ func TestStaticBinary(t *testing.T) {
 		t.Skip("checks a Linux binary")
 	}
 	path := filepath.Join(t.TempDir(), "offline")
-	build := exec.Command("go", "build", "-o", path, ".")
+	build := exec.Command("go", "build", "-buildvcs=false", "-o", path, ".")
 	build.Env = append(build.Environ(), "CGO_ENABLED=0")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
