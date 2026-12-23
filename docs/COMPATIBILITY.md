@@ -24,6 +24,21 @@ Once there are releases, this table lists each version with the Conch commits an
 
 RPG's [contract page](https://github.com/njdaniel/conch-rpg/blob/91dc2a3d370c9f20e16a6ccd2bfa79b7d0ce41e0/docs/conch-integration.md) documents the message, member and `whoami` routes. The channel list is new for RPG. The server address may include a path, because ADR-024 plans `/c/<slug>/` routes. Existing root routes stay on the default community.
 
+## Model servers tested
+
+Only versions that were really run are listed. The offline tests cover both adapters against local fake servers.
+
+| Adapter | Server | Model | Date | Covered |
+|---|---|---|---|---|
+| `provider/ollama` | Ollama 0.32.0 | `llama3.1:8b`, on the CPU | 2026-12-22 | An answer with token counts, one cut off by its limit, a prompt that doesn't fit, a missing model |
+| `provider/openai` | None yet | – | – | Offline tests only |
+
+To repeat the Ollama test, run `CONCH_AGENTS_OLLAMA_MODEL=llama3.1:8b go test -count=1 -run RealOllama ./provider/ollama`. It keeps the model off the GPU and unloads it afterwards.
+
+- **Ollama can forward to its cloud.** On an endpoint declared local, a model whose tag is `cloud` or ends in `-cloud` is refused. A cloud model can also have another name, so the adapter sends a full tag followed by `:local`, such as `m:latest:local`. Ollama 0.32.0 then finds an ordinary local `m`, and by its source refuses a cloud model. Ollama 0.17.7 doesn't know the suffix and refuses every such name as invalid, so the adapter can't be used with it on a local endpoint. In the source, the suffix first appears between 0.17.7 and 0.18.0. The `openai` adapter can check only the name, so don't use it for Ollama.
+- **Prompts that are too long.** The `ollama` adapter turns off Ollama's silent shortening, so such a prompt fails as `refused`. With other servers this depends on the server.
+- **Reasoning.** Separate reasoning fields are ignored. A reply with a known reasoning or tool-call tag in its text, such as `<think>` or `<tool_call>`, fails as `bad_response`: set the server to separate them. A plain opening tag directly between backticks or quotes is allowed, so that a reply can write about one. A closing tag, or any tag elsewhere in prose or in a code block, is not. Reasoning without a known tag can't be recognised.
+
 ## How Conch changes are caught
 
 1. **Offline tests** use the in-memory fake and run on every change.

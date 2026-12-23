@@ -94,7 +94,7 @@ M1 and M2 are filed as sub-issues of [#1](https://github.com/njdaniel/conch-agen
 | **A2** Core types | `core/types.go`, `core/errors.go` | Types from ARCHITECTURE §5; closed error sets; two communities with the same ids never compare equal | A1 |
 | **A3** Triggers, mentions, loop guard | `core/triggers.go`, `core/mentions.go`, `vectors/` | RPG's loop cases, ported as vectors, pass with its wider thread rule turned on; the default follows OD-12; matches Conch's golden mention table | A2, OD-12 |
 | **A4** State | `state/`, `state/sqlite/` | Once-only under crash tests; cursor rules from ARCHITECTURE §4; second process refused; a different server or recreated channel refused; no message text stored | A2 |
-| **A5** Provider interface, bounded HTTP, mock | `provider/`, `provider/mock/`, `internal/boundedhttp/`, `internal/secret/` | Streaming size limit, total deadline, no redirects or proxy, redaction, per-destination hosted opt-in | A2 |
+| **A5** Provider interface, bounded HTTP, mock | `provider/`, `provider/mock/`, `internal/boundedhttp/`, `secret/` | Streaming size limit, total deadline, no redirects or proxy, redaction, per-destination hosted opt-in | A2 |
 | **A6** Transport interface and fake | `transport/`, `transport/memory/` | Fake reproduces Conch's refusals, guests and one-level threads | A2 |
 | **A7** Prompt envelope and output sanitizing | `core/prompt.go`, `core/sanitize.go` | Injection and tag-escape tests pass; all three history-bound rules tested | A2 |
 | **A8** Ollama and OpenAI-compatible | `provider/ollama/`, `provider/openai/` | Offline HTTP tests; optional local Ollama run | A5 |

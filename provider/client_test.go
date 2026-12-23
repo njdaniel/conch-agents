@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"github.com/njdaniel/conch-agents/core"
-	"github.com/njdaniel/conch-agents/internal/secret"
+	"github.com/njdaniel/conch-agents/secret"
 )
 
 const (
