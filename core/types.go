@@ -328,8 +328,9 @@ type Transport interface {
 	Members(ctx context.Context, s Scope) ([]Principal, error)
 	// Reply answers an event in its own thread and audience, and returns the
 	// new message's id. Pass the event as it was read: if its id, author, time,
-	// thread and audience don't belong together any more, Reply refuses. There is no way to post without a trigger. After any
-	// error the reply may still have been posted, so NEVER retry it.
+	// thread and audience don't belong together any more, Reply refuses. There
+	// is no way to post without a trigger. After any error the reply may still
+	// have been posted, so NEVER retry it.
 	Reply(ctx context.Context, to Event, r Reply) (int64, error)
 }
 

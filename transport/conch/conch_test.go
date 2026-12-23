@@ -597,17 +597,17 @@ func TestManyTinyItems(t *testing.T) {
 	}
 }
 
-// slowly passes on answers at a number of bytes per second.
-func slowly(h http.Handler, rate int, limits func(route, limit string)) http.Handler {
+// stalling passes on small answers at once, and never finishes one that is over
+// a size. Real delays would make the tests depend on the machine's speed.
+func stalling(h http.Handler, most int, limits func(route, limit string)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if limits != nil && strings.HasSuffix(r.URL.Path, "/messages") && r.Method == http.MethodGet {
 			limits(r.URL.EscapedPath()+" "+r.URL.Query().Get("order"), r.URL.Query().Get("limit"))
 		}
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, r)
-		select {
-		case <-time.After(time.Duration(rec.Body.Len()) * time.Second / time.Duration(rate)):
-		case <-r.Context().Done():
+		if rec.Body.Len() > most {
+			<-r.Context().Done()
 			return
 		}
 		maps.Copy(w.Header(), rec.Header())
@@ -633,12 +633,12 @@ func TestRunnerGetsPastSlowPages(t *testing.T) {
 	s.Grant(bot, lab, "read", "post")
 	first := s.Post(lab, ana, core.ChannelAudience, "first")
 	for range 5 {
-		s.Post(lab, ana, core.ChannelAudience, strings.Repeat("a", 200_000)) // 0.2 s each
+		s.Post(lab, ana, core.ChannelAudience, strings.Repeat("a", 200_000))
 	}
 	question := s.Post(lab, ana, core.ChannelAudience, "@bot hello")
-	h := httptest.NewServer(slowly(s, 1_000_000, nil))
+	h := httptest.NewServer(stalling(s, 300_000, nil))
 	defer h.Close()
-	c, err := New(Config{Server: h.URL, Token: token(t, s.Token(bot)), Timeout: 600 * time.Millisecond})
+	c, err := New(Config{Server: h.URL, Token: token(t, s.Token(bot)), Timeout: time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -701,21 +701,21 @@ func TestSlowPagesShrink(t *testing.T) {
 		s.Grant(bot, id, "read")
 		if name == "slow" {
 			for range 3 {
-				s.Post(id, ana, core.ChannelAudience, strings.Repeat("a", 100_000)) // 0.1 s each
+				s.Post(id, ana, core.ChannelAudience, strings.Repeat("a", 200_000))
 			}
 		}
 	}
 	var mu sync.Mutex
 	asked := map[string][]string{}
-	h := httptest.NewServer(slowly(s, 1_000_000, func(route, limit string) {
+	h := httptest.NewServer(stalling(s, 300_000, func(route, limit string) {
 		mu.Lock()
 		defer mu.Unlock()
 		asked[route] = append(asked[route], limit)
 	}))
 	defer h.Close()
 	for name, tt := range map[string]struct{ client, caller time.Duration }{
-		"own limit":      {200 * time.Millisecond, time.Minute},
-		"caller's limit": {time.Minute, 200 * time.Millisecond},
+		"own limit":      {time.Second, time.Minute},
+		"caller's limit": {time.Minute, time.Second},
 	} {
 		t.Run(name, func(t *testing.T) {
 			clear(asked)
@@ -766,6 +766,37 @@ func TestSlowPagesShrink(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The runner waits longer and longer after failures, so any time may have passed
+// before the next call. The smaller size must be tried all the same.
+func TestWaitingDoesNotGrowThePage(t *testing.T) {
+	_, c, scope := newStub(t)
+	c.growAfter = 0 // as if every wait were long enough
+	id, ctx, slow := scope.ChannelID, t.Context(), fail(core.TransportTimeout)
+	next := func(want int) {
+		t.Helper()
+		for range 3 {
+			if n := c.pageSize(id); n != want {
+				t.Fatalf("the next page has %d messages, want %d", n, want)
+			}
+		}
+	}
+	c.learn(ctx, id, 100, slow)
+	next(10)
+	c.learn(ctx, id, 10, slow)
+	next(1)
+	c.learn(ctx, id, 1, slow)
+	c.learn(ctx, id, 1, fail(core.TransportUnavailable))
+	next(1)
+	c.learn(ctx, id, 100, slow) // a call that started long ago
+	next(1)
+	c.learn(ctx, id, 1, nil)
+	next(10) // and no further until that has worked too
+	c.learn(ctx, id, 1, nil)
+	next(10)
+	c.learn(ctx, id, 10, nil)
+	next(100)
 }
 
 // Ending a call for another reason says nothing about its size.

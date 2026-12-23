@@ -89,15 +89,15 @@ type Client struct {
 
 var _ core.Transport = (*Client)(nil)
 
-// size is how many messages of a channel to ask for at once, and since when.
+// size is how many messages of a channel to ask for at once.
 type size struct {
-	most  int
-	since time.Time
+	most   int
+	worked time.Time // when a page of this size first arrived, or zero
 }
 
-// pageSize returns how many messages to ask for. After a while it tries more
-// again, one step at a time. Quick answers alone are no reason to: they may be
-// to small requests.
+// pageSize returns how many messages to ask for. A while after a page of the
+// current size worked, it tries more again, one step at a time. Time alone is no
+// reason to: the caller may just have waited after a failure.
 func (c *Client) pageSize(channelID int64) int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -105,8 +105,8 @@ func (c *Client) pageSize(channelID int64) int {
 	if !slow {
 		return pageSize
 	}
-	if time.Since(s.since) >= c.growAfter {
-		s = size{s.most * 10, time.Now()}
+	if !s.worked.IsZero() && time.Since(s.worked) >= c.growAfter {
+		s = size{most: s.most * 10}
 		c.sizes[channelID] = s
 		if s.most >= pageSize {
 			delete(c.sizes, channelID)
@@ -115,15 +115,21 @@ func (c *Client) pageSize(channelID int64) int {
 	return s.most
 }
 
-// shrink makes later pages smaller if a call that asked for n messages took too
-// long, whether that was our own limit or the caller's.
-func (c *Client) shrink(ctx context.Context, channelID int64, n int, err error) {
-	if n <= 1 || !errors.Is(err, core.TransportTimeout) || ctx.Err() == context.Canceled {
-		return
-	}
+// learn takes note of how a call for n messages ended. It makes later pages
+// smaller if this one took too long, by our own limit or the caller's.
+func (c *Client) learn(ctx context.Context, channelID int64, n int, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.sizes[channelID] = size{max(n/10, 1), time.Now()}
+	s, slow := c.sizes[channelID]
+	switch {
+	case err == nil && slow && n == s.most && s.worked.IsZero():
+		s.worked = time.Now()
+		c.sizes[channelID] = s
+	case n > 1 && errors.Is(err, core.TransportTimeout) && ctx.Err() != context.Canceled:
+		if smaller := max(n/10, 1); !slow || smaller < s.most { // another call may have got further
+			c.sizes[channelID] = size{most: smaller}
+		}
+	}
 }
 
 // New makes no request.
@@ -247,7 +253,7 @@ func (c *Client) Events(ctx context.Context, s core.Scope, after int64) (core.Pa
 		page.NextAfter = w.next
 		return nil
 	})
-	c.shrink(ctx, s.ChannelID, n, err)
+	c.learn(ctx, s.ChannelID, n, err)
 	if err != nil {
 		return core.Page{}, err
 	}
@@ -316,7 +322,7 @@ func (c *Client) Recent(ctx context.Context, s core.Scope, limit int) ([]core.Ev
 		}
 		return nil
 	})
-	c.shrink(ctx, s.ChannelID, limit, err)
+	c.learn(ctx, s.ChannelID, limit, err)
 	if err != nil {
 		return nil, err
 	}
@@ -475,7 +481,7 @@ func (c *Client) inChannel(ctx context.Context, s core.Scope, f func(name string
 func messagesPath(name string) string { return "/v2/channels/" + url.PathEscape(name) + "/messages" }
 
 // messages reads one page. If it is too large to accept, it asks for fewer. If
-// it takes too long, later calls do: see shrink. So huge messages can't block a
+// it takes too long, later calls do: see learn. So huge messages can't block a
 // channel, unless a single one takes longer than the timeout.
 func (c *Client) messages(ctx context.Context, name string, limit int, query url.Values) (wireMessages, error) {
 	for {
