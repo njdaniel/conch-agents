@@ -690,7 +690,7 @@ func TestRunnerGetsPastSlowPages(t *testing.T) {
 	<-ended
 }
 
-// Each channel, and each direction, finds its own size.
+// Each channel finds its own size.
 func TestSlowPagesShrink(t *testing.T) {
 	s := memory.New("http://unused.example", "unused")
 	ana, bot := s.AddPrincipal("ana", core.KindHuman), s.AddPrincipal("bot", core.KindAgent)
@@ -775,7 +775,7 @@ func TestCancelledCallKeepsThePageSize(t *testing.T) {
 	cancel()
 	_, err := c.Events(ctx, scope, 0)
 	wantKind(t, err, core.TransportTimeout)
-	if n := c.pageSize(pages{channel: scope.ChannelID}); n != pageSize {
+	if n := c.pageSize(scope.ChannelID); n != pageSize {
 		t.Errorf("the next page has %d messages", n)
 	}
 }

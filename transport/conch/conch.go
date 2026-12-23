@@ -84,38 +84,32 @@ type Client struct {
 
 	mu    sync.Mutex
 	names map[int64]string // what each channel was resolved by
-	sizes map[pages]size   // only those that were too slow
+	sizes map[int64]size   // only of channels that were too slow
 }
 
 var _ core.Transport = (*Client)(nil)
 
-// pages are the ones that Events or Recent asks for in one channel. Each has its
-// own size, so that quick answers to one don't undo what the other learned.
-type pages struct {
-	channel int64
-	newest  bool // Recent's
-}
-
-// size is how many messages to ask for at once, and since when.
+// size is how many messages of a channel to ask for at once, and since when.
 type size struct {
 	most  int
 	since time.Time
 }
 
 // pageSize returns how many messages to ask for. After a while it tries more
-// again, one step at a time.
-func (c *Client) pageSize(p pages) int {
+// again, one step at a time. Quick answers alone are no reason to: they may be
+// to small requests.
+func (c *Client) pageSize(channelID int64) int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	s, slow := c.sizes[p]
+	s, slow := c.sizes[channelID]
 	if !slow {
 		return pageSize
 	}
 	if time.Since(s.since) >= c.growAfter {
 		s = size{s.most * 10, time.Now()}
-		c.sizes[p] = s
+		c.sizes[channelID] = s
 		if s.most >= pageSize {
-			delete(c.sizes, p)
+			delete(c.sizes, channelID)
 		}
 	}
 	return s.most
@@ -123,13 +117,13 @@ func (c *Client) pageSize(p pages) int {
 
 // shrink makes later pages smaller if a call that asked for n messages took too
 // long, whether that was our own limit or the caller's.
-func (c *Client) shrink(ctx context.Context, p pages, n int, err error) {
+func (c *Client) shrink(ctx context.Context, channelID int64, n int, err error) {
 	if n <= 1 || !errors.Is(err, core.TransportTimeout) || ctx.Err() == context.Canceled {
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.sizes[p] = size{max(n/10, 1), time.Now()}
+	c.sizes[channelID] = size{max(n/10, 1), time.Now()}
 }
 
 // New makes no request.
@@ -169,7 +163,7 @@ func New(c Config) (*Client, error) {
 		community = path
 	}
 	return &Client{instance: origin, community: community, base: origin + path, token: c.Token, http: h,
-		growAfter: time.Minute, names: map[int64]string{}, sizes: map[pages]size{}}, nil
+		growAfter: time.Minute, names: map[int64]string{}, sizes: map[int64]size{}}, nil
 }
 
 const pathChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~"
@@ -228,8 +222,7 @@ func (c *Client) Events(ctx context.Context, s core.Scope, after int64) (core.Pa
 		return core.Page{}, fail(core.TransportRejected)
 	}
 	var page core.Page
-	p := pages{channel: s.ChannelID}
-	n := c.pageSize(p)
+	n := c.pageSize(s.ChannelID)
 	err := c.inChannel(ctx, s, func(name string) error {
 		w, err := c.messages(ctx, name, n, url.Values{"after": {format(after)}})
 		if err != nil {
@@ -254,7 +247,7 @@ func (c *Client) Events(ctx context.Context, s core.Scope, after int64) (core.Pa
 		page.NextAfter = w.next
 		return nil
 	})
-	c.shrink(ctx, p, n, err)
+	c.shrink(ctx, s.ChannelID, n, err)
 	if err != nil {
 		return core.Page{}, err
 	}
@@ -306,8 +299,7 @@ func (c *Client) Recent(ctx context.Context, s core.Scope, limit int) ([]core.Ev
 		return nil, fail(core.TransportRejected)
 	}
 	var es []core.Event
-	p := pages{s.ChannelID, true}
-	limit = min(limit, c.pageSize(p))
+	limit = min(limit, c.pageSize(s.ChannelID))
 	err := c.inChannel(ctx, s, func(name string) error {
 		w, err := c.messages(ctx, name, limit, url.Values{"order": {"desc"}})
 		if err != nil {
@@ -324,7 +316,7 @@ func (c *Client) Recent(ctx context.Context, s core.Scope, limit int) ([]core.Ev
 		}
 		return nil
 	})
-	c.shrink(ctx, p, limit, err)
+	c.shrink(ctx, s.ChannelID, limit, err)
 	if err != nil {
 		return nil, err
 	}
