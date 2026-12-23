@@ -93,7 +93,11 @@ if [ -n "$pid" ]; then
 	kill -9 "$pid"
 	wait "$pid"
 fi
-rm -rf -- "$dir"
+for i in 1 2 3 4 5 6 7 8 9 10; do # a killed go build may still be writing
+	rm -rf -- "$dir"
+	[ -e "$dir" ] || break
+	sleep 1
+done
 `
 
 func newKeeper(t testing.TB, args ...string) *keeper {
@@ -242,7 +246,7 @@ func (s *Server) start(address string) {
 
 // Stop kills the server, as a crash would, and keeps its data for Restart.
 //
-// Until then its address is free. If another program takes it, an agent that
+// Until Restart, its address is free. If another program takes it, an agent that
 // keeps trying sends its token there. That token is worth nothing elsewhere.
 func (s *Server) Stop() {
 	s.t.Helper()
