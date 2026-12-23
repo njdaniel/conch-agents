@@ -24,6 +24,16 @@ Once there are releases, this table lists each version with the Conch commits an
 
 RPG's [contract page](https://github.com/njdaniel/conch-rpg/blob/91dc2a3d370c9f20e16a6ccd2bfa79b7d0ce41e0/docs/conch-integration.md) documents the message, member and `whoami` routes. The channel list is new for RPG. The server address may include a path, because ADR-024 plans `/c/<slug>/` routes. Existing root routes stay on the default community.
 
+`transport/conch` calls exactly the first five, and a test compares the calls with this table. What to know when using it:
+
+- **Channels are found by name.** Conch's routes take a name, which can come to mean another channel. The client compares the channel id in every message, and asks for the channel list with each call. If the name means another channel, the call fails as `scope_changed`. A renamed channel isn't followed.
+- **Requests for each call.** A poll that finds nothing takes two, of which one counts towards a rate limit on `messages.read`. One with messages normally takes three, two of them counted, because the authors' kind and history bound come from the member list. Very large messages can add two more, both counted. A reply reads the message and its thread again first: up to five counted reads for a whisper.
+- **Addresses.** Plain `http` is accepted only to loopback and private addresses, checked on every connection. Everything else needs `https`, including shared addresses such as Tailscale's `100.64.0.0/10`. A path in the address becomes the community in the scope, so changing it starts with fresh state.
+- **Names ending in `.local`** may not be found (`unknown_host`), because Go's own resolver doesn't use mDNS.
+- **Very large messages.** The client accepts 8 MiB per answer, which any one message fits in, and asks for fewer messages if a page is larger or takes longer than the timeout. The context for an answer can then hold fewer messages. It tries more again a minute after the smaller size has worked. A single message that takes longer than the timeout does hold up its channel, so on a slow link choose a longer one. The runner ends each call after 30 seconds in any case.
+- **An audience kind that Conch adds later** makes a message unreadable: it is skipped, never taken for channel-wide. Any other missing or malformed field that the client needs fails the call, normally as `bad_response`. Only an unknown principal kind is accepted, as neither a person nor an agent.
+- **"Not found"** is reported only if Conch itself says so, with a code this client knows, and nothing else in the same call contradicts it. The runner forgets claims because of it. One gap is left: if a channel is renamed, or the agent removed from it, while a question is being prepared, both answers agree and that question may stay unanswered.
+
 ## Model servers tested
 
 Only versions that were really run are listed. The offline tests cover both adapters against local fake servers.
@@ -50,7 +60,7 @@ A new Conch field is ignored. A missing or changed field that the library needs 
 
 ## Relationship to profiled bots
 
-The library doesn't send `in_reply_to` or `bot_revision`, and doesn't support a principal with a bot profile. Since [conch#2925](https://github.com/njdaniel/conch/issues/2925) and [conch#2926](https://github.com/njdaniel/conch/issues/2926) merged on 2026-12-22 (after the commit examined above), a profile attached to one of these agents makes Conch refuse its history and member reads. The agent must then stop with a clear message rather than retry. Support would be a second transport, decided separately.
+The library doesn't send `in_reply_to` or `bot_revision`, and doesn't support a principal with a bot profile. Since [conch#2925](https://github.com/njdaniel/conch/issues/2925) and [conch#2926](https://github.com/njdaniel/conch/issues/2926) merged on 2026-12-22 (after the commit examined above), a profile attached to one of these agents makes Conch refuse its history and member reads. The agent then stops with `bot_profile` rather than retrying. Support would be a second transport, decided separately.
 
 ## Versioning
 

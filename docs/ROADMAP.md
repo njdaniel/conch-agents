@@ -1,6 +1,6 @@
 # Roadmap
 
-**Status: plan accepted on 2026-12-22.** The owner started Milestone 1 the same day. Each later milestone starts when the owner says so.
+**Status: plan accepted on 2026-12-22.** The owner started Milestone 1 the same day and Milestone 2 on 2026-12-23. Each later milestone starts when the owner says so.
 
 | Milestone | Result | Depends on |
 |---|---|---|

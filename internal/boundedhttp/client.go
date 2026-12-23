@@ -37,6 +37,7 @@ const (
 	Redirected
 	TooLarge
 	BadResponse // the answer wasn't valid HTTP, or was cut short
+	UnknownHost // the name has no address, or couldn't be looked up
 )
 
 var errorNames = [...]string{
@@ -49,6 +50,7 @@ var errorNames = [...]string{
 	Redirected:     "redirected",
 	TooLarge:       "too_large",
 	BadResponse:    "bad_response",
+	UnknownHost:    "unknown_host",
 }
 
 func (e Error) Error() string {
@@ -76,6 +78,7 @@ type Options struct {
 type Client struct {
 	timeout   time.Duration
 	limit     int
+	localOnly bool
 	dialer    *net.Dialer
 	tls       *tls.Config
 	transport *http.Transport
@@ -107,8 +110,11 @@ func New(o Options) (*Client, error) {
 		DisableCompression:     true,
 		MaxResponseHeaderBytes: maxHeader,
 	}
-	return &Client{timeout: o.Timeout, limit: o.MaxResponse, dialer: d, tls: config, transport: t}, nil
+	return &Client{timeout: o.Timeout, limit: o.MaxResponse, localOnly: o.LocalOnly, dialer: d, tls: config, transport: t}, nil
 }
+
+// LocalOnly reports whether the client connects only to local addresses.
+func (c *Client) LocalOnly() bool { return c.localOnly }
 
 // Response is an answer with any status except a redirect. Printing it shows
 // only the status and size.
@@ -215,6 +221,9 @@ func reduce(ctx context.Context, err error, answered bool) Error {
 	}
 	if answered {
 		return BadResponse
+	}
+	if _, ok := errors.AsType[*net.DNSError](err); ok {
+		return UnknownHost
 	}
 	return Unavailable
 }

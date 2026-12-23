@@ -59,6 +59,15 @@ func (w *table) post(text string) int64 {
 	return w.Post(w.channel, w.alice, core.ChannelAudience, text)
 }
 
+func (w *table) get(t *testing.T, id int64) core.Event {
+	t.Helper()
+	e, err := w.tr.Event(t.Context(), w.scope, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return *e
+}
+
 // seen returns the ids that a principal can read.
 func (w *table) seen(t *testing.T, id int64) []int64 {
 	t.Helper()
@@ -161,7 +170,7 @@ func TestRemovedMessageKeepsNoText(t *testing.T) {
 func TestRateLimitWindow(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newTable(t, core.DefaultCommunity)
-		trigger := core.Event{ID: w.post("hello"), Scope: w.scope}
+		trigger := w.get(t, w.post("hello"))
 		w.LimitRate(w.agent, "messages.post", 1, time.Minute)
 		reply := func() error {
 			_, err := w.tr.Reply(t.Context(), trigger, core.Reply{Text: "answer"})
@@ -190,7 +199,7 @@ func TestRateLimitWindow(t *testing.T) {
 func TestLoweredRateLimit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newTable(t, core.DefaultCommunity)
-		trigger := core.Event{ID: w.post("hello"), Scope: w.scope}
+		trigger := w.get(t, w.post("hello"))
 		reply := func() error {
 			_, err := w.tr.Reply(t.Context(), trigger, core.Reply{Text: "answer"})
 			return err
@@ -220,7 +229,7 @@ func TestLoweredRateLimit(t *testing.T) {
 // A call that Conch refuses for want of a grant doesn't use up the limit.
 func TestForbiddenCallCostsNothing(t *testing.T) {
 	w := newTable(t, core.DefaultCommunity)
-	trigger := core.Event{ID: w.post("hello"), Scope: w.scope}
+	trigger := w.get(t, w.post("hello"))
 	w.LimitRate(w.agent, "messages.post", 1, time.Minute)
 	w.Grant(w.agent, w.channel, "read")
 	_, err := w.tr.Reply(t.Context(), trigger, core.Reply{Text: "no"})
@@ -243,8 +252,7 @@ func TestLeavingANet(t *testing.T) {
 	if got := w.seen(t, w.agent); !slices.Equal(got, []int64{root}) {
 		t.Errorf("sees %v, want only what was sent before", got)
 	}
-	_, err := w.tr.Reply(t.Context(), core.Event{ID: root, Scope: core.Scope{
-		Instance: origin, Community: core.DefaultCommunity, ChannelID: w.channel, Audience: audience}}, core.Reply{Text: "no"})
+	_, err := w.tr.Reply(t.Context(), w.get(t, root), core.Reply{Text: "no"})
 	wantKind(t, err, core.TransportNotFound)
 
 	// Leaving the channel gives up the seat, and coming back doesn't restore it.
@@ -336,7 +344,7 @@ func TestAnotherInstance(t *testing.T) {
 
 func TestOutage(t *testing.T) {
 	w := newTable(t, core.DefaultCommunity)
-	trigger := core.Event{ID: w.post("hello"), Scope: w.scope}
+	trigger := w.get(t, w.post("hello"))
 	ctx := t.Context()
 	calls := map[string]func() error{
 		"Identity": func() error { _, err := w.tr.Identity(ctx); return err },
@@ -410,7 +418,7 @@ func TestStuckPages(t *testing.T) {
 
 func TestLostReplies(t *testing.T) {
 	w := newTable(t, core.DefaultCommunity)
-	trigger := core.Event{ID: w.post("hello"), Scope: w.scope}
+	trigger := w.get(t, w.post("hello"))
 	w.LoseReplies(core.TransportTimeout) // the suite checks what each kind does
 	_, err := w.tr.Reply(t.Context(), trigger, core.Reply{})
 	wantKind(t, err, core.TransportRejected) // a refusal still arrives
@@ -442,7 +450,7 @@ func TestResultsAreCopies(t *testing.T) {
 // Meant for the race detector.
 func TestArrangingWhileRunning(t *testing.T) {
 	w := newTable(t, core.DefaultCommunity)
-	trigger := core.Event{ID: w.post("hello"), Scope: w.scope}
+	trigger := w.get(t, w.post("hello"))
 	guest := w.AddGuest(w.channel, "visitor")
 	var wg sync.WaitGroup
 	for _, f := range []func(i int){

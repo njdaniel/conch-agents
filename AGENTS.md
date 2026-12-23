@@ -2,7 +2,7 @@
 
 Conch Agents is a planned library for building AI agents that take part in Conch. Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/SECURITY.md](docs/SECURITY.md) before changing anything.
 
-**Current phase: Milestone 1**, started by the owner on 2026-12-22. The decisions in [docs/DECISIONS.md](docs/DECISIONS.md) are accepted, and the library is written in **Go**. Work on issues #10 to #19 in the order their "blocked by" links allow. Later milestones need the owner to start them; a filed issue isn't permission.
+**Current phase: Milestone 2**, started by the owner on 2026-12-23. Milestone 1 is finished, except for the optional #19. The decisions in [docs/DECISIONS.md](docs/DECISIONS.md) are accepted, and the library is written in **Go**. Work on issues #20 to #24 in the order their "blocked by" links allow. Later milestones need the owner to start them; a filed issue isn't permission.
 
 ## Golden rules
 

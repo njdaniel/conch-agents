@@ -68,7 +68,9 @@ Until Conch offers a narrower path:
   - a guest with no bound sees nothing, so the context holds only the invoking message. Conch omits the field when it is zero, so a missing bound on a guest is never read as unlimited.
   - recalled memory doesn't say how old its sources are, so for now a prompt holds it only if the asker has no bound.
 - **[App]** Filter memory by audience in the query, before the prompt, as RPG does. Never fetch broadly and ask the model to withhold.
+- **[Framework]** Conch gives a reply the audience of its thread's first message, limited to who is in the channel at that moment. That can be wider than the audience of the message being answered. The client compares the two before it posts, and refuses if they differ.
 - **Residual:** membership can change between the check and the post. RPG documents this window; only a server-side gate closes it.
+- **Residual:** on a net, an answer can reach someone who saw the thread's start, left the net and came back, but never saw the question. Conch doesn't say who can read a net message, so the client can't prevent it. Nets are ignored unless the application opts in.
 - **Tests:** a unique sentinel in scope A never appears in any request built for scope B; the bound with an old thread, a converted guest and a guest without a bound; a renamed, recreated and moved channel; two communities that reuse the same channel and message ids.
 
 ### T3. Identity spoofing and privilege escalation
@@ -175,12 +177,16 @@ Framework controls that apply to Milestone 1. Rows with no Milestone 1 test say 
 | T2 | History bound, guests, people who left | `core`: `TestCanSee`, `TestHistoryBound`, `TestBoundContext`; `runner`: `TestPromptHoldsOnlyWhatTheAskerCanSee`, `TestPromptForSomebodyWhoLeft`, `TestAgentGetsBoundedContext` |
 | T2 | Recreated and renamed channels | `runner`: `TestRefusalsEndTheAgent`, `TestMessageOfAnotherChannelEndsThisOne`, `TestNewestMessageOfAnotherChannelIsRefused`; `state/sqlite`: `TestRenamedChannelKeepsItsState`, `TestOpenRefusesAnotherOwner` |
 | T3 | Only an agent's credential starts, and it stays the same one | `runner`: `TestOnlyAnAgentsCredentialStarts`, `TestIdentityIsCheckedAgain`, `TestAnotherIdentityEndsTheAgent` |
-| T3 | No call to an admin or approval route | `core.Transport` has no such method. The allowlist of routes is tested with the real transport, in Milestone 2 |
+| T3 | No call to an admin or approval route | `core.Transport` has no such method. `transport/conch`: `TestSuite` compares the routes called with the allowlist |
 | T4 | Models get no tools | `core.ChatRequest` has no field for them |
 | T5, T7 | No text, name, prompt or key in logs or state | `runner`: `TestNoTextOrSecretIsLoggedOrStored`; `core`: `TestTextIsNotPrinted`, `TestPromptTypesPrintNoText`, `TestErrorsCannotHoldText`; `state/sqlite`: `TestNoTextIsStored`; `secret`: `TestSecretIsRedacted`, `TestReflectionFindsNoText` |
 | T6 | Hostile provider responses | `internal/boundedhttp`: `TestEndlessBodyStopsAtLimit`, `TestDeadlineCoversDripping`, `TestMalformedAnswers`, `TestCompressedBodyIsNotExpanded`, `TestRedirectsAreNotFollowed`; `provider`: `TestFailures` |
 | T6 | A revoked credential stops the agent | `runner`: `TestRefusalsEndTheAgent`, `TestRefusedCredentialEndsEveryChannel` |
-| T7 | Secret files, and keys kept to one host | `secret`: `TestFilePermissions`, `TestPermissionsAreOfTheOpenedFile`; `provider/openai`: `TestRedirectKeepsTheKey`, `TestTraceCannotSeeTheKey` |
+| T2 | A reply reaches only the audience of the question | `transport/transporttest`: `replyNeverWidens`, `whisperReaderLeft`, run by `TestSuite` in `transport/conch` and `transport/memory` |
+| T2, T6 | Answers from Conch that are malformed, unknown or about another channel | `transport/conch`: `TestStrangeMessages`, `TestUnknownAudience`, `TestStrangePages`, `TestStrangeLists`, `TestEmptyPageOfAnotherChannel`, `TestRefusals` |
+| T9 | A doubtful answer doesn't count as a missing message, and an answer goes only to the message it was written for | `transport/conch`: `TestDoubtfulAnswersAreNotNotFound`, `TestReplyToAnotherMessageWithTheSameID` |
+| T10 | One message, or one hostile answer, can't block a channel or use up memory | `transport/conch`: `TestDeepPayload`, `FuzzFlatten`, `TestHugeMessages`, `TestSlowPagesShrink`, `TestRunnerGetsPastSlowPages`, `TestManyTinyItems` |
+| T7 | Secret files, and keys kept to one host | `secret`: `TestFilePermissions`, `TestPermissionsAreOfTheOpenedFile`; `provider/openai`: `TestRedirectKeepsTheKey`, `TestTraceCannotSeeTheKey`; `transport/conch`: `TestPlainHTTPStaysLocal`, `TestRedirectKeepsTheToken`, `TestTraceCannotSeeTheToken`, `TestNothingPrintsTheToken` |
 | T8 | Agents ignored by default, and a cap on turns | `core`: `TestTriggerVectors`, `TestTwoAgentsStop`, `TestDoubtfulMessageIsNotAPerson`; `runner`: `TestAgentsAreIgnoredByDefault`, `TestTwoAgentsStop`, `TestUnbroken`, `TestGapHidesThePerson` |
 | T9 | At most one reply, across crashes and lost answers | `runner`: `TestCrashAtEveryStep`, `TestLostReplyIsNotPostedAgain`, `TestFailureAfterTheClaimIsFinal`, `TestStrangePages`, `TestNoClaimDuringShutdown`; `state/sqlite`: `TestKilledAtEveryStep`, `TestKilledAtAnyMoment` |
 | T9 | Edited and removed messages are read again before the claim | `runner`: `TestMessageThatChangedWhileItWaited`, `TestMessageIsReadAgain`, `TestFailedRootLookupIsRetried` |
