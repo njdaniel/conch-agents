@@ -30,6 +30,9 @@ type TriggerRules struct {
 	// other agents are ignored. A row ends when a person speaks, but not if that
 	// message is older than MaxAge.
 	//
+	// Only messages before the one being answered count. If several agents are
+	// writing at once, a few more than this can be posted before they stop.
+	//
 	// The cap is per thread: another agent can move to another thread where a
 	// person spoke recently and get a new count there. Limit the rate too.
 	MaxAgentTurns int

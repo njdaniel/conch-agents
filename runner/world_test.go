@@ -50,6 +50,7 @@ type world struct {
 	rules    core.TriggerRules
 	limits   core.Limits
 	daily    int64
+	poll     time.Duration
 	wrap     func(core.Transport) core.Transport
 }
 
@@ -58,7 +59,7 @@ func newWorld(t *testing.T) *world {
 	w := &world{
 		t: t, server: s, lab: s.AddChannel("lab"),
 		bot: s.AddPrincipal("bot", core.KindAgent), ana: s.AddPrincipal("ana", core.KindHuman),
-		store: memoryStore{state.NewMemory(), state.NewMemoryBudget()}, logs: &safeBuffer{},
+		store: newMemoryStore(), logs: &safeBuffer{},
 		provider: mock.New(), channels: []string{"lab"}, limits: core.DefaultLimits(), daily: 1 << 40,
 	}
 	s.Join(w.lab, w.bot)
@@ -66,6 +67,8 @@ func newWorld(t *testing.T) *world {
 	s.Grant(w.bot, w.lab, "read", "post")
 	return w
 }
+
+func newMemoryStore() store { return memoryStore{state.NewMemory(), state.NewMemoryBudget()} }
 
 func (w *world) scope() core.Scope {
 	return core.Scope{Instance: instance, Community: core.DefaultCommunity, ChannelID: w.lab, Audience: core.ChannelAudience}
@@ -104,7 +107,7 @@ func (w *world) build(ctx context.Context) (*Runner, error) {
 		agent = ChatAgent{Prompt: p, Model: model, OutputTokens: 100}
 	}
 	return New(ctx, Config{Connection: conn, State: w.store, Model: model, Agent: agent,
-		Rules: w.rules, Limits: w.limits, Logger: w.logger()})
+		Rules: w.rules, Limits: w.limits, PollEvery: w.poll, Logger: w.logger()})
 }
 
 // start runs the agent. stop ends it and returns what Run returned.
