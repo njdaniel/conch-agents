@@ -83,6 +83,9 @@ const (
 	TransportNotFound                        // no such channel or message, or not visible
 	TransportRejected                        // Conch refused the request itself
 	TransportScopeChanged                    // the channel name now belongs to another channel
+	TransportUnknownHost                     // the server's name couldn't be looked up
+	TransportBlocked                         // the server's address isn't allowed, such as plain http to a public one
+	TransportBotProfile                      // the agent has a bot profile, which this library doesn't support
 )
 
 var transportErrors = [...]string{
@@ -95,6 +98,9 @@ var transportErrors = [...]string{
 	TransportNotFound:     "not_found",
 	TransportRejected:     "rejected",
 	TransportScopeChanged: "scope_changed",
+	TransportUnknownHost:  "unknown_host",
+	TransportBlocked:      "blocked",
+	TransportBotProfile:   "bot_profile",
 }
 
 func (k TransportErrorKind) String() string { return name(transportErrors[:], uint8(k)) }

@@ -142,7 +142,7 @@ func severityOf(err error) severity {
 	switch {
 	case errors.As(err, &kind):
 		switch kind {
-		case core.TransportUnauthorized:
+		case core.TransportUnauthorized, core.TransportBotProfile:
 			return endsAgent
 		case core.TransportForbidden, core.TransportScopeChanged:
 			return endsChannel

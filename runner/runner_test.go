@@ -803,3 +803,21 @@ func TestStrangePages(t *testing.T) {
 		})
 	}
 }
+
+// Conch refuses nearly everything to an agent with a bot profile, so trying
+// again is pointless. A name that can't be looked up may work again soon.
+func TestSeverityOfRefusals(t *testing.T) {
+	for kind, want := range map[core.TransportErrorKind]severity{
+		core.TransportUnauthorized: endsAgent,
+		core.TransportBotProfile:   endsAgent,
+		core.TransportForbidden:    endsChannel,
+		core.TransportScopeChanged: endsChannel,
+		core.TransportUnknownHost:  passes,
+		core.TransportBlocked:      passes,
+		core.TransportUnavailable:  passes,
+	} {
+		if got := severityOf(&core.TransportError{Kind: kind}); got != want {
+			t.Errorf("%v: %v, want %v", kind, got, want)
+		}
+	}
+}

@@ -37,6 +37,7 @@ const (
 	Redirected
 	TooLarge
 	BadResponse // the answer wasn't valid HTTP, or was cut short
+	UnknownHost // the name has no address, or couldn't be looked up
 )
 
 var errorNames = [...]string{
@@ -49,6 +50,7 @@ var errorNames = [...]string{
 	Redirected:     "redirected",
 	TooLarge:       "too_large",
 	BadResponse:    "bad_response",
+	UnknownHost:    "unknown_host",
 }
 
 func (e Error) Error() string {
@@ -215,6 +217,9 @@ func reduce(ctx context.Context, err error, answered bool) Error {
 	}
 	if answered {
 		return BadResponse
+	}
+	if _, ok := errors.AsType[*net.DNSError](err); ok {
+		return UnknownHost
 	}
 	return Unavailable
 }

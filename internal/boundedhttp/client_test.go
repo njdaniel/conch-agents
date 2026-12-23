@@ -403,7 +403,17 @@ func TestNameLeadingElsewhereIsBlocked(t *testing.T) {
 	}
 }
 
-// resolver answers every IPv4 question with ip, and every other with nothing.
+func TestUnknownHost(t *testing.T) {
+	c := client(t, Options{})
+	c.dialer.Resolver = resolver(t, netip.Addr{}) // an answer without an address
+	for _, scheme := range []string{"http", "https"} {
+		if _, err := get(c, scheme+"://name.test"); err != error(UnknownHost) {
+			t.Errorf("%s: got %v", scheme, err)
+		}
+	}
+}
+
+// resolver answers every IPv4 question with ip, if valid, and every other with nothing.
 func resolver(t *testing.T, ip netip.Addr) *net.Resolver {
 	t.Helper()
 	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
@@ -426,7 +436,7 @@ func resolver(t *testing.T, ip netip.Addr) *net.Resolver {
 			if end > n {
 				continue
 			}
-			isA := binary.BigEndian.Uint16(buf[end-4:]) == 1
+			isA := ip.IsValid() && binary.BigEndian.Uint16(buf[end-4:]) == 1
 			out := append([]byte{}, buf[:end]...)
 			out[2], out[3] = 0x81, 0x80 // an answer, without error
 			clear(out[6:12])
