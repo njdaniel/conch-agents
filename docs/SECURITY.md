@@ -125,7 +125,7 @@ Until Conch offers a narrower path:
 - **[App]** An application with its own state store must provide that lock itself, and so must one that supplies the database.
 - **[App]** Keep the state file on a local disk. In a container, mount its directory and not the single file, so that SQLite's journal survives with it. Never open the file in the agent's own process, not even to copy it: on Unix that drops the lock.
 - **[App]** Give each external action its own key, recorded before the call. Report an unknown outcome as unknown.
-- **Residual:** a reply can be lost. Restoring an old state file can repeat recent replies, limited by the trigger age limit. Two installations with separate state would both answer.
+- **Residual:** a reply can be lost. If every answer from Conch is out of date for a while, as with a lagging replica or a wrong backup that is soon replaced, that looks exactly like a restore, and recent messages can be answered twice. If the agent dies before it notices a real restore, new messages that reuse claimed ids are skipped. Restoring an old state file can repeat recent replies, limited by the trigger age limit. Two installations with separate state would both answer.
 - **Tests:** a crash at every step; overlapping pages; a timeout after the server accepted the post; a second process is refused; channel history that went backwards.
 
 ### T10. Background abuse and runaway cost
@@ -173,7 +173,7 @@ Framework controls that apply to Milestone 1. Rows with no Milestone 1 test say 
 | T1 | Output can't mention people, and is cleaned and capped | `core`: `TestCleanReply`, `TestCleanReplyAgainstConchMentions`, `TestCleanTextDropsInvisible`, `TestCutReplySaysSo`, `FuzzCleanReply`; `runner`: `TestAnswersOnceInTheThread`, `TestAnswerAtTheLengthLimitSaysSo` |
 | T2 | One invocation stays in one scope | `core`: `TestScopesNeverMix`, `TestScopeKey`; `runner`: `TestPromptHoldsOnlyWhatTheAskerCanSee`; `state/statetest`: `Run`; `transport/memory`: `TestTwoCommunitiesReuseIDs` |
 | T2 | History bound, guests, people who left | `core`: `TestCanSee`, `TestHistoryBound`, `TestBoundContext`; `runner`: `TestPromptHoldsOnlyWhatTheAskerCanSee`, `TestPromptForSomebodyWhoLeft`, `TestAgentGetsBoundedContext` |
-| T2 | Recreated and renamed channels | `runner`: `TestRefusalsEndTheAgent`, `TestMessageOfAnotherChannelEndsThisOne`; `state/sqlite`: `TestRenamedChannelKeepsItsState`, `TestOpenRefusesAnotherOwner` |
+| T2 | Recreated and renamed channels | `runner`: `TestRefusalsEndTheAgent`, `TestMessageOfAnotherChannelEndsThisOne`, `TestNewestMessageOfAnotherChannelIsRefused`; `state/sqlite`: `TestRenamedChannelKeepsItsState`, `TestOpenRefusesAnotherOwner` |
 | T3 | Only an agent's credential starts, and it stays the same one | `runner`: `TestOnlyAnAgentsCredentialStarts`, `TestIdentityIsCheckedAgain`, `TestAnotherIdentityEndsTheAgent` |
 | T3 | No call to an admin or approval route | `core.Transport` has no such method. The allowlist of routes is tested with the real transport, in Milestone 2 |
 | T4 | Models get no tools | `core.ChatRequest` has no field for them |
@@ -188,6 +188,6 @@ Framework controls that apply to Milestone 1. Rows with no Milestone 1 test say 
 | T9 | One process per state file | `state/sqlite`: `TestSecondProcessIsRefused`, `TestLostConnectionEndsTheStore`, `TestHardLinkIsRefused`, `TestUndurableDatabaseIsRefused` |
 | T10 | Limits on work, rate and size | `core`: `TestLimitsAreRequired`, `TestRateWindow`, `TestBackoff`; `runner`: `TestLimitsOnMessages`, `TestConcurrencyLimit`, `TestRetryAfterIsHonoured`, `TestProviderIsLeftAloneWhenItAsks` |
 | T10 | Daily token cap | `core`: `TestChargeTokens`, `TestDay`; `state/statetest`: `RunBudget`; `state/sqlite`: `TestBudgetSurvivesARestart`; `runner`: `TestDailyTokensWithConcurrentCalls`, `TestDailyTokensSurviveARestart`, `TestCallOverMidnight`, `TestFailedCallStaysCharged`, `TestUnderreportedUsageIsCharged` |
-| T10 | People can stop work, and shutdown ends it | `core`: `TestCommand`, `TestMayStop`; `runner`: `TestStopWhileTheModelIsRunning`, `TestStopOnTheSamePageComesFirst`, `TestWhoCanStop`, `TestStopJustBeforePosting`, `TestStopAfterTheClaim`, `TestStopIsNotHeldUp`, `TestStopWithoutTheMemberList`, `TestStopBySomebodyWhoLeft`, `TestShutdownAndDeadlineCancelWork` |
+| T10 | People can stop work, and shutdown ends it | `core`: `TestCommand`, `TestMayStop`; `runner`: `TestStopWhileTheModelIsRunning`, `TestStopOnTheSamePageComesFirst`, `TestWhoCanStop`, `TestStopJustBeforePosting`, `TestStopAfterTheClaim`, `TestStopIsNotHeldUp`, `TestStopFoundAheadCoversTheRestOfThePage`, `TestStopWithoutTheMemberList`, `TestStopBySomebodyWhoLeft`, `TestShutdownAndDeadlineCancelWork` |
 | Section 6 | Hosted models need an opt-in, and local ones are local | `provider`: `TestHostedOptIn`, `TestLocalDeclaration`, `TestLocalEndpointIsCheckedWhenDialling`; `runner`: `TestHostedModelNeedsAnOptIn`; `provider/internal/wire`: `TestCheckModel` |
 | Section 6 | Disclosure without a model call | `runner`: `TestModelCommandDoesNotCallTheModel` |

@@ -29,48 +29,75 @@ func restorable(w *world) (restore func(old *world)) {
 
 // One failed read and then old answers from a lagging server are no restore.
 func TestStaleAnswerKeepsTheClaims(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		w := newWorld(t)
-		w.agent = echo(0)
-		var stale, failed atomic.Bool
-		w.wrap = func(tr core.Transport) core.Transport {
-			return hookedTransport{Transport: tr,
-				h: hooks{before: func(op string) error {
-					if op == "events" && stale.Load() && !failed.Swap(true) {
-						return errDied
-					}
-					return nil
-				}},
-				recent: func(es []core.Event) []core.Event {
-					if !stale.Load() {
-						return es
-					}
-					old := w.server.Connect(w.bot)
-					sc, err := old.Resolve(context.Background(), "lab")
-					if err != nil {
+	for _, restart := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			w := newWorld(t)
+			w.agent = echo(0)
+			var stale, failed atomic.Bool
+			w.wrap = func(tr core.Transport) core.Transport {
+				return hookedTransport{Transport: tr,
+					h: hooks{before: func(op string) error {
+						if op == "events" && stale.Load() && !failed.Swap(true) {
+							return errDied
+						}
 						return nil
-					}
-					first, err := old.Event(context.Background(), sc, 1)
-					if err != nil {
-						return nil
-					}
-					return []core.Event{*first}
-				}}
-		}
-		stop := w.start()
-		w.say("chatter")
-		id := w.say("@bot hi")
-		settle(10 * time.Second)
-		stale.Store(true)
-		settle(3 * time.Minute)
-		stale.Store(false)
-		settle(3 * time.Minute)
-		w.wantReplies(id, "re: \uff20bot hi")
-		next := w.say("@bot again")
-		settle(10 * time.Second)
-		w.wantReplies(next, "re: \uff20bot again")
-		w.wantStopped(stop, nil)
-	})
+					}},
+					recent: func(es []core.Event) []core.Event {
+						if !stale.Load() {
+							return es
+						}
+						old := w.server.Connect(w.bot)
+						sc, err := old.Resolve(context.Background(), "lab")
+						if err != nil {
+							return nil
+						}
+						first, err := old.Event(context.Background(), sc, 1)
+						if err != nil {
+							return nil
+						}
+						return []core.Event{*first}
+					}}
+			}
+			stop := w.start()
+			w.say("chatter")
+			id := w.say("@bot hi")
+			settle(10 * time.Second)
+			stale.Store(true)
+			if restart {
+				w.wantStopped(stop, nil)
+				if _, err := w.build(context.Background()); err != staleAnswer {
+					t.Errorf("starting with an old answer: %v", err)
+				}
+			}
+			settle(3 * time.Minute)
+			stale.Store(false)
+			if restart {
+				stop = w.start()
+			}
+			settle(3 * time.Minute)
+			w.wantReplies(id, "re: \uff20bot hi")
+			next := w.say("@bot again")
+			settle(10 * time.Second)
+			w.wantReplies(next, "re: \uff20bot again")
+			w.wantStopped(stop, nil)
+		})
+	}
+}
+
+func TestNewestMessageOfAnotherChannelIsRefused(t *testing.T) {
+	w := newWorld(t)
+	w.say("chatter")
+	w.wrap = func(tr core.Transport) core.Transport {
+		return hookedTransport{Transport: tr, recent: func(es []core.Event) []core.Event {
+			for i := range es {
+				es[i].Scope.ChannelID++
+			}
+			return es
+		}}
+	}
+	if _, err := w.build(t.Context()); severityOf(err) != endsChannel {
+		t.Errorf("New = %v", err)
+	}
 }
 
 // The channel is hidden from the agent for a while, across a restart.

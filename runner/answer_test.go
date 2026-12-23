@@ -58,6 +58,12 @@ func TestStopIsNotHeldUp(t *testing.T) {
 			}
 			time.Sleep(20 * time.Second)
 		}},
+		"newest message can't be read": {"recent", 0, errDied, func(w *world) {
+			time.Sleep(5 * time.Minute)
+			for range 150 { // more than a page
+				w.say("chatter")
+			}
+		}},
 		"identity can't be refreshed": {"identity", 0, errDied, func(*world) { time.Sleep(5 * time.Minute) }},
 	}
 	for name, tt := range tests {
@@ -143,6 +149,50 @@ func TestStopBySomebodyWhoLeft(t *testing.T) {
 		w.server.Leave(w.lab, bob)
 		settle(time.Minute)
 		w.wantReplies(id, "re: \uff20bot hi")
+		w.wantStopped(stop, nil)
+	})
+}
+
+// The stop is found by looking ahead, before the request that it covers starts.
+func TestStopFoundAheadCoversTheRestOfThePage(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		var calls atomic.Int32
+		w.agent = agentFunc(func(context.Context, core.Invocation) (core.Result, error) {
+			calls.Add(1)
+			return reply("no"), nil
+		})
+		slowly(w, "event", 5*time.Second, nil).Store(true)
+		stop := w.start()
+		settle(time.Second)
+		root := w.say("not for the agent")
+		for range 10 {
+			w.server.PostReply(w.lab, w.ana, root, "nor this")
+		}
+		id := w.say("@bot hi")
+		settle(10 * time.Second)
+		w.say("@bot stop")
+		settle(5 * time.Minute)
+		if n := calls.Load(); n != 0 {
+			t.Errorf("%d calls of the agent", n)
+		}
+		w.wantOutcome(id, core.OutcomeDropped)
+		w.wantStopped(stop, nil)
+	})
+}
+
+// Commands that can't count don't wait for the member list at all.
+func TestUselessStopDoesNotWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		on := slowly(w, "members", 0, errDied)
+		eve := joined(w, "eve", core.KindAgent)
+		w.server.Grant(eve, w.lab, "read", "post")
+		stop := w.start()
+		on.Store(true)
+		w.server.Post(w.lab, eve, core.ChannelAudience, "@bot stop")
+		settle(10 * time.Second)
+		w.wantCursor(1)
 		w.wantStopped(stop, nil)
 	})
 }

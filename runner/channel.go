@@ -25,12 +25,15 @@ type channel struct {
 	log   *slog.Logger
 
 	// Only the reader uses these.
-	after   int64     // where the next page starts
-	newest  int64     // the last message read
-	suspect bool      // look whether the channel's history went back
-	checked time.Time // when that was last done
-	empty   bool      // the channel has messages, but Conch shows none
-	backTo  int64     // the newest message left when the history went back, or zero
+	after      int64     // where the next page starts
+	newest     int64     // the last message read
+	suspect    bool      // look whether the channel's history went back
+	checked    time.Time // when that was last done
+	checkFails int       // how often that failed in a row
+	checkAt    time.Time // when to try again after that
+	empty      bool      // the channel has messages, but Conch shows none
+	backTo     int64     // the newest message left when the history went back, or zero
+	ahead      int64     // how far stop commands were looked for while nothing could be taken in
 
 	mu    sync.Mutex
 	items []*item       // oldest first, from the first that isn't done
@@ -57,7 +60,8 @@ func (c *channel) run(ctx context.Context) error {
 		found, err := c.findPlace(ctx)
 		if err == nil {
 			c.after, c.newest, c.saved = found, found, found
-			c.suspect, c.empty, c.items, c.wake = true, false, nil, make(chan struct{}, 1)
+			c.checkFails, c.checkAt = 0, time.Time{}
+			c.ahead, c.suspect, c.empty, c.items, c.wake = 0, true, false, nil, make(chan struct{}, 1)
 			failures = 0
 			err = c.both(ctx, c.read, c.work)
 		}
@@ -266,10 +270,26 @@ func (c *channel) poll(ctx context.Context) (more bool, err error) {
 		return false, err
 	}
 	if c.suspect || time.Since(c.checked) >= checkEvery {
-		if err := c.checkHistory(ctx); err != nil {
+		if !time.Now().Before(c.checkAt) {
+			err := c.checkHistory(ctx)
+			switch {
+			case err == nil:
+				c.checkFails = 0
+			case err == historyWentBack || severityOf(err) != passes || errors.Is(err, core.TransportRateLimited):
+				return false, err
+			default:
+				c.checkFails++
+				c.checkAt = time.Now().Add(core.Backoff(c.checkFails, retryAfter(err)))
+				c.log.Warn("history not checked", "code", code(err), "failures", c.checkFails)
+			}
+		}
+		if c.checkFails > 0 {
+			// Nothing may be taken in until then, but people can still stop work.
+			_, c.ahead, err = c.lookAhead(ctx, self, max(c.after, c.ahead))
 			return false, err
 		}
 	}
+	c.ahead = 0
 	start := c.after
 	page, err := call(ctx, func(ctx context.Context) (core.Page, error) {
 		return c.r.c.Connection.transport.Events(ctx, c.scope, start)
@@ -298,7 +318,8 @@ func (c *channel) poll(ctx context.Context) (more bool, err error) {
 		// Don't let a stop command wait for them all.
 		if time.Since(looked) >= c.r.c.PollEvery {
 			var more []core.Event
-			more, ahead = c.lookAhead(ctx, self, ahead)
+			// An error will show again when these are read in their turn.
+			more, ahead, _ = c.lookAhead(ctx, self, ahead)
 			stops, looked = append(stops, more...), time.Now()
 		}
 		if err := c.take(ctx, self, e, stops); err != nil {
@@ -315,22 +336,22 @@ func (c *channel) poll(ctx context.Context) (more bool, err error) {
 // lookAhead obeys stop commands that came after the page being taken. The
 // messages will be read again in their turn. It returns the commands, and how
 // far it looked.
-func (c *channel) lookAhead(ctx context.Context, self core.Principal, after int64) ([]core.Event, int64) {
+func (c *channel) lookAhead(ctx context.Context, self core.Principal, after int64) ([]core.Event, int64, error) {
 	page, err := call(ctx, func(ctx context.Context) (core.Page, error) {
 		return c.r.c.Connection.transport.Events(ctx, c.scope, after)
 	})
 	if err != nil {
-		return nil, after // reading them in their turn will show the error
+		return nil, after, err
 	}
 	stops, err := c.stopCommands(ctx, self, page.Events)
 	c.stop(self, stops)
 	if err != nil {
-		return stops, after
+		return stops, after, err
 	}
 	for _, e := range page.Events {
 		after = max(after, e.ID)
 	}
-	return stops, after
+	return stops, after, nil
 }
 
 // readable reports whether the transport understood a message.
@@ -346,6 +367,22 @@ func (c *channel) inChannel(e core.Event) bool {
 	return e.Scope == c.scope
 }
 
+// mayCount reports whether a stop command could end anything, if its author is
+// a person. One that can't, or is too old, isn't worth waiting for the member
+// list: that could hold up the reader for ever.
+func (c *channel) mayCount(self core.Principal, e core.Event) bool {
+	if e.Author.Kind == core.KindAgent {
+		return false
+	}
+	e.Author.Kind = core.KindHuman // Conch may not have said
+	switch c.r.c.Rules.Decide(self, core.TriggerInput{Event: e, Now: time.Now()}) {
+	case core.IgnoredInvalid, core.IgnoredOwn, core.IgnoredRemoved, core.IgnoredWhisper, core.IgnoredNet,
+		core.IgnoredTooOld, core.IgnoredFuture:
+		return false
+	}
+	return true
+}
+
 // stopCommands returns the stop commands among events that aren't too old, with
 // their authors from the member list. Authors who aren't in it can only stop
 // their own requests, and so can everyone if the list can't be read. People's
@@ -353,8 +390,7 @@ func (c *channel) inChannel(e core.Event) bool {
 func (c *channel) stopCommands(ctx context.Context, self core.Principal, events []core.Event) ([]core.Event, error) {
 	var stops []core.Event
 	for _, e := range events {
-		if !readable(e) || !c.inChannel(e) || c.r.c.Rules.Command(self, e.Text) != core.CommandStop ||
-			c.r.c.Rules.Decide(self, core.TriggerInput{Event: e, Now: time.Now()}) == core.IgnoredTooOld {
+		if !readable(e) || !c.inChannel(e) || c.r.c.Rules.Command(self, e.Text) != core.CommandStop || !c.mayCount(self, e) {
 			continue
 		}
 		e.Author.Guest = true
