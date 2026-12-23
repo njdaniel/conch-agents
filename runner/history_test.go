@@ -241,3 +241,43 @@ func TestMessageOfAnotherChannelEndsThisOne(t *testing.T) {
 		}
 	})
 }
+
+// The regular check finds only an old message, and can't confirm it. Until it
+// can, nothing may be taken in.
+func TestNothingIsTakenInWhileTheHistoryIsUnchecked(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		var broken atomic.Bool
+		w.wrap = func(tr core.Transport) core.Transport {
+			return hookedTransport{Transport: tr,
+				h: hooks{before: func(op string) error {
+					if op == "event" && broken.Load() {
+						return errDied
+					}
+					return nil
+				}},
+				recent: func(es []core.Event) []core.Event {
+					if broken.Load() {
+						for i := range es {
+							es[i].ID = 1
+						}
+					}
+					return es
+				}}
+		}
+		stop := w.start()
+		w.say("one")
+		w.say("two")
+		settle(10 * time.Second)
+		w.wantCursor(2)
+		broken.Store(true)
+		settle(70 * time.Second) // the regular check has failed
+		w.say("three")
+		settle(50 * time.Second)
+		w.wantCursor(2)
+		broken.Store(false)
+		settle(90 * time.Second)
+		w.wantCursor(3)
+		w.wantStopped(stop, nil)
+	})
+}

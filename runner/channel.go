@@ -278,6 +278,7 @@ func (c *channel) poll(ctx context.Context) (more bool, err error) {
 			case err == historyWentBack || severityOf(err) != passes || errors.Is(err, core.TransportRateLimited):
 				return false, err
 			default:
+				c.suspect = true // until a check passes, however long that takes
 				c.checkFails++
 				c.checkAt = time.Now().Add(core.Backoff(c.checkFails, retryAfter(err)))
 				c.log.Warn("history not checked", "code", code(err), "failures", c.checkFails)
