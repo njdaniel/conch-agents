@@ -78,6 +78,7 @@ type Options struct {
 type Client struct {
 	timeout   time.Duration
 	limit     int
+	localOnly bool
 	dialer    *net.Dialer
 	tls       *tls.Config
 	transport *http.Transport
@@ -109,8 +110,11 @@ func New(o Options) (*Client, error) {
 		DisableCompression:     true,
 		MaxResponseHeaderBytes: maxHeader,
 	}
-	return &Client{timeout: o.Timeout, limit: o.MaxResponse, dialer: d, tls: config, transport: t}, nil
+	return &Client{timeout: o.Timeout, limit: o.MaxResponse, localOnly: o.LocalOnly, dialer: d, tls: config, transport: t}, nil
 }
+
+// LocalOnly reports whether the client connects only to local addresses.
+func (c *Client) LocalOnly() bool { return c.localOnly }
 
 // Response is an answer with any status except a redirect. Printing it shows
 // only the status and size.

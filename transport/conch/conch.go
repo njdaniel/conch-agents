@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/njdaniel/conch-agents/core"
@@ -80,6 +81,8 @@ type Client struct {
 	token               secret.Secret
 	http                *boundedhttp.Client
 
+	most atomic.Int32 // messages to ask for at once: fewer after a timeout
+
 	mu    sync.Mutex
 	names map[int64]string // what each channel was resolved by
 }
@@ -112,7 +115,7 @@ func New(c Config) (*Client, error) {
 	if c.Token.Reveal() == "" {
 		return nil, MissingToken
 	}
-	h, err := boundedhttp.New(httpOptions(u.Scheme, c.Timeout))
+	h, err := boundedhttp.New(boundedhttp.Options{Timeout: c.Timeout, MaxResponse: maxResponse, LocalOnly: plain})
 	if err != nil {
 		return nil, InvalidTimeout
 	}
@@ -122,13 +125,9 @@ func New(c Config) (*Client, error) {
 	if path != "" {
 		community = path
 	}
-	return &Client{instance: origin, community: community, base: origin + path, token: c.Token, http: h, names: map[int64]string{}}, nil
-}
-
-// httpOptions keeps the token off public networks unless it is encrypted. A
-// name can lead anywhere, so that is checked on every connection.
-func httpOptions(scheme string, timeout time.Duration) boundedhttp.Options {
-	return boundedhttp.Options{Timeout: timeout, MaxResponse: maxResponse, LocalOnly: scheme != "https"}
+	client := &Client{instance: origin, community: community, base: origin + path, token: c.Token, http: h, names: map[int64]string{}}
+	client.most.Store(pageSize)
+	return client, nil
 }
 
 const pathChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~"
@@ -145,7 +144,11 @@ func validPath(path string) bool {
 
 func (c *Client) Identity(ctx context.Context) (core.Principal, error) {
 	var w wireWhoAmI
-	if err := c.get(ctx, "/v1/whoami", nil, &w); err != nil {
+	res, err := c.get(ctx, "/v1/whoami", nil)
+	if err != nil {
+		return core.Principal{}, transportError(err)
+	}
+	if err := decode(res, &w); err != nil {
 		return core.Principal{}, err
 	}
 	return w.principal()
@@ -162,14 +165,18 @@ func (c *Client) Resolve(ctx context.Context, channelName string) (core.Scope, e
 	return core.Scope{Instance: c.instance, Community: c.community, ChannelID: id, Audience: core.ChannelAudience}, nil
 }
 
-// lookUp returns the id of the channel that has a name now. The list holds only
-// the agent's own channels.
+// noChannel is Conch's own statement that the agent has no channel with this
+// name. Compare it with ==, because other errors can have the same kind.
+var noChannel error = &core.TransportError{Kind: core.TransportNotFound}
+
+// lookUp returns the id of the channel that has a name now, or noChannel. The
+// list holds only the agent's own channels.
 func (c *Client) lookUp(ctx context.Context, name string) (int64, error) {
-	var w wireChannels
-	if err := c.get(ctx, "/v1/channels", nil, &w); err != nil {
-		return 0, err
+	body, err := c.get(ctx, "/v1/channels", nil)
+	if err != nil {
+		return 0, transportError(err)
 	}
-	return w.find(name)
+	return findChannel(body, name)
 }
 
 // Events reports a message that this library can't read, because of an audience
@@ -197,10 +204,10 @@ func (c *Client) Events(ctx context.Context, s core.Scope, after int64) (core.Pa
 		}
 		// A page that points anywhere but past its own last message could
 		// skip messages, or repeat for ever.
-		if w.NextAfter != 0 && (len(page.Events) == 0 || w.NextAfter != last) {
+		if w.next != 0 && (len(page.Events) == 0 || w.next != last) {
 			return fail(core.TransportBadResponse)
 		}
-		page.NextAfter = w.NextAfter
+		page.NextAfter = w.next
 		return nil
 	})
 	if err != nil {
@@ -231,7 +238,7 @@ func (c *Client) event(ctx context.Context, s core.Scope, name string, id int64)
 	if err != nil {
 		return core.Event{}, err
 	}
-	if len(*w.Messages) > 1 {
+	if len(w.list) == 0 && w.next != 0 { // it says that there are more
 		return core.Event{}, fail(core.TransportBadResponse)
 	}
 	es, err := c.events(ctx, s, name, w)
@@ -247,8 +254,8 @@ func (c *Client) event(ctx context.Context, s core.Scope, name string, id int64)
 	return es[0], nil
 }
 
-// Recent returns fewer messages than asked for if they are very large. There is
-// never a gap between them.
+// Recent returns fewer messages than asked for if they are too large to get at
+// once. There is never a gap between them.
 func (c *Client) Recent(ctx context.Context, s core.Scope, limit int) ([]core.Event, error) {
 	if limit < 1 || limit > pageSize {
 		return nil, fail(core.TransportRejected)
@@ -291,9 +298,11 @@ func (c *Client) Members(ctx context.Context, s core.Scope) ([]core.Principal, e
 // Reply reads the message, its thread and, for a whisper, the members first.
 // Conch gives a reply the audience of the thread's first message, limited to
 // who is in the channel at that moment. If that isn't the audience of the
-// message being answered, Reply refuses with core.TransportRejected.
+// message being answered, or that id is another message now, Reply refuses with
+// core.TransportRejected.
 //
-// Two gaps remain. Membership can change between that check and the post. And
+// Two gaps remain. Membership can change between that check and the post; if
+// Conch's answer shows that it did, Reply fails although it has posted. And
 // for a net Conch doesn't say who can read a message, so an answer can reach
 // someone who saw the thread's start, left the net and came back, but never saw
 // the message being answered.
@@ -322,11 +331,11 @@ func (c *Client) Reply(ctx context.Context, to core.Event, r core.Reply) (int64,
 		return 0, transportError(err)
 	}
 	var w wirePosted
-	if json.Unmarshal(res.Body, &w) != nil || w.Message == nil {
+	if decode(res.Body, &w) != nil || w.Message == nil {
 		return 0, fail(core.TransportBadResponse)
 	}
 	e, err := w.Message.event(to.Scope)
-	if err != nil || e.ThreadRootID != root {
+	if err != nil || e.ThreadRootID != root || e.Scope != to.Scope {
 		return 0, fail(core.TransportBadResponse) // perhaps posted all the same
 	}
 	return e.ID, nil
@@ -339,7 +348,10 @@ func (c *Client) replyRoot(ctx context.Context, to core.Event, name string) (int
 	if err != nil {
 		return 0, err
 	}
-	if trigger.Scope != to.Scope { // also if its audience is unknown
+	// Another audience, perhaps an unknown one, or another message: a server
+	// that was restored from a backup uses ids again.
+	if trigger.Scope != to.Scope || trigger.Author.ID != to.Author.ID ||
+		trigger.ThreadRootID != to.ThreadRootID || !trigger.CreatedAt.Equal(to.CreatedAt) {
 		return 0, fail(core.TransportRejected)
 	}
 	root := trigger
@@ -402,43 +414,57 @@ func (c *Client) inChannel(ctx context.Context, s core.Scope, f func(name string
 		return err
 	}
 	id, lookUpErr := c.lookUp(ctx, name)
+	gone := lookUpErr == noChannel
 	switch {
-	case lookUpErr != nil:
+	case lookUpErr != nil && !gone:
 		return lookUpErr
+	case gone && err == noChannel:
+		return err
+	case gone:
+		// The channel was there a moment ago. "Not found" could be taken for
+		// a message that is gone, so let the next call find out.
+		return fail(core.TransportBadResponse)
 	case id != s.ChannelID:
 		return fail(core.TransportScopeChanged)
+	case err == noChannel:
+		return fail(core.TransportBadResponse)
 	}
 	return err
 }
 
 func messagesPath(name string) string { return "/v2/channels/" + url.PathEscape(name) + "/messages" }
 
-// messages reads one page. If it is too large to accept, it asks for fewer, so
-// that a few huge messages can't block a channel for good.
+// messages reads one page. If it is too large to accept, it asks for fewer. If
+// it takes too long, the next call does. So a few huge messages can't block a
+// channel, unless a single one takes longer than the timeout.
 func (c *Client) messages(ctx context.Context, name string, limit int, query url.Values) (wireMessages, error) {
 	for {
-		query.Set("limit", strconv.Itoa(limit))
-		var w wireMessages
-		err := c.fetch(ctx, messagesPath(name), query, &w)
-		if err == error(boundedhttp.TooLarge) && limit > 1 {
-			limit = max(limit/10, 1)
+		most := int(c.most.Load())
+		n := min(limit, most)
+		query.Set("limit", strconv.Itoa(n))
+		body, err := c.get(ctx, messagesPath(name), query)
+		large := err == error(boundedhttp.TooLarge)
+		switch {
+		case n > 1 && (large || errors.Is(err, core.TransportTimeout) && ctx.Err() == nil):
+			c.most.Store(int32(max(n/10, 1)))
+		case err == nil && n == most:
+			c.most.Store(int32(min(most*10, pageSize)))
+		}
+		if large && n > 1 {
 			continue
 		}
 		if err != nil {
 			return wireMessages{}, transportError(err)
 		}
-		if w.Messages == nil || len(*w.Messages) > limit || w.NextAfter < 0 {
-			return wireMessages{}, fail(core.TransportBadResponse)
-		}
-		return w, nil
+		return readMessages(body, n)
 	}
 }
 
 // events converts messages, and reads the member list for what Conch says about
 // their authors.
 func (c *Client) events(ctx context.Context, s core.Scope, name string, w wireMessages) ([]core.Event, error) {
-	es := make([]core.Event, 0, len(*w.Messages))
-	for _, m := range *w.Messages {
+	es := make([]core.Event, 0, len(w.list))
+	for _, m := range w.list {
 		e, err := m.event(s)
 		if err != nil {
 			return nil, err
@@ -449,6 +475,9 @@ func (c *Client) events(ctx context.Context, s core.Scope, name string, w wireMe
 		return es, nil
 	}
 	members, err := c.members(ctx, name)
+	if err == noChannel { // it was there for the messages, and they were found
+		err = fail(core.TransportBadResponse)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -465,33 +494,20 @@ func (c *Client) events(ctx context.Context, s core.Scope, name string, w wireMe
 }
 
 func (c *Client) members(ctx context.Context, name string) ([]core.Principal, error) {
-	var w wireMembers
-	if err := c.get(ctx, "/v1/channels/"+url.PathEscape(name)+"/members", nil, &w); err != nil {
-		return nil, err
+	body, err := c.get(ctx, "/v1/channels/"+url.PathEscape(name)+"/members", nil)
+	if err != nil {
+		return nil, transportError(err)
 	}
-	return w.principals()
+	return readMembers(body)
 }
 
-func (c *Client) get(ctx context.Context, path string, query url.Values, out any) error {
-	if err := c.fetch(ctx, path, query, out); err != nil {
-		return transportError(err)
-	}
-	return nil
-}
-
-// fetch is get, but its error can also be boundedhttp.TooLarge.
-func (c *Client) fetch(ctx context.Context, path string, query url.Values, out any) error {
+// get returns the body. Its error can also be boundedhttp.TooLarge.
+func (c *Client) get(ctx context.Context, path string, query url.Values) ([]byte, error) {
 	if len(query) > 0 {
 		path += "?" + query.Encode()
 	}
 	res, err := c.do(ctx, http.MethodGet, path, nil)
-	if err != nil {
-		return err
-	}
-	if json.Unmarshal(res.Body, out) != nil {
-		return fail(core.TransportBadResponse)
-	}
-	return nil
+	return res.Body, err
 }
 
 // do makes one attempt, and never another.
@@ -546,7 +562,7 @@ func transportError(err error) error {
 // refusal reads why Conch refused. The code is compared and never kept.
 func refusal(res boundedhttp.Response) error {
 	var w wireError
-	_ = json.Unmarshal(res.Body, &w)
+	_ = decode(res.Body, &w)
 	switch s := res.Status; {
 	case s == http.StatusUnauthorized:
 		return fail(core.TransportUnauthorized)
@@ -556,14 +572,16 @@ func refusal(res boundedhttp.Response) error {
 		return fail(core.TransportUnavailable)
 	case strings.HasPrefix(w.Code, "bot_"):
 		return fail(core.TransportBotProfile)
+	case w.Code == "channel_not_found":
+		return noChannel
+	case w.Code == "thread_not_found" || w.Code == "net_not_found":
+		return fail(core.TransportNotFound)
+	case s == http.StatusNotFound, s == http.StatusForbidden && w.Code == "":
+		// Not Conch's answer, but that of a proxy, or of a wrong address. One
+		// kind would say that a message is gone, the other ends the channel.
+		return fail(core.TransportBadResponse)
 	case s == http.StatusForbidden:
 		return fail(core.TransportForbidden)
-	case s == http.StatusNotFound && w.Code == "":
-		// Not Conch's answer, but that of a proxy, or of a wrong address.
-		// "Not found" would say that a message is gone.
-		return fail(core.TransportBadResponse)
-	case s == http.StatusNotFound:
-		return fail(core.TransportNotFound)
 	}
 	return fail(core.TransportRejected)
 }

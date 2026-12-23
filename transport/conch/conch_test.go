@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/http/httptrace"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"github.com/njdaniel/conch-agents/core"
+	"github.com/njdaniel/conch-agents/internal/boundedhttp"
 	"github.com/njdaniel/conch-agents/internal/conchsrc"
 	"github.com/njdaniel/conch-agents/secret"
 	"github.com/njdaniel/conch-agents/transport/memory"
@@ -155,6 +157,11 @@ func message(id int64, more string) string {
 	return fmt.Sprintf(`{"schema":"conch.message.v2","id":%d,"channel_id":7,"author_id":3,"created_at":"2026-12-01T10:00:00.000Z","body":"hi"%s}`, id, more)
 }
 
+// trigger is message(id, ""), as an event.
+func trigger(s core.Scope, id int64) core.Event {
+	return core.Event{ID: id, Scope: s, Author: core.Principal{ID: 3}, CreatedAt: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)}
+}
+
 func page(next int64, ms ...string) string {
 	return fmt.Sprintf(`{"messages":[%s],"next_after":%d}`, strings.Join(ms, ","), next)
 }
@@ -225,7 +232,7 @@ func TestUnknownAudience(t *testing.T) {
 		t.Fatalf("Events = %v, %v, want only an id for the first", p, err)
 	}
 	s.set(messagesRoute, page(0, message(5, `,"audience":{"kind":"moon"}`)))
-	_, err = c.Reply(t.Context(), core.Event{ID: 5, Scope: scope}, core.Reply{Text: "no"})
+	_, err = c.Reply(t.Context(), trigger(scope, 5), core.Reply{Text: "no"})
 	wantKind(t, err, core.TransportRejected)
 	if len(s.posts) != 0 {
 		t.Error("something was posted")
@@ -246,6 +253,8 @@ func TestStrangePages(t *testing.T) {
 		"null":                `null`,
 		"not JSON":            `<html>`,
 		"cut short":           `{"messages":[`,
+		"two answers":         page(0) + page(0),
+		"two lists":           `{"messages":[],"messages":[]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, c, scope := newStub(t)
@@ -281,7 +290,7 @@ func TestStrangeLists(t *testing.T) {
 		"channel without id":  {channelsRoute, `{"channels":[{"name":"lab"}]}`, bad},
 		"two of one name":     {channelsRoute, `{"channels":[{"id":7,"name":"lab"},{"id":8,"name":"lab"}]}`, bad},
 		"name now elsewhere":  {channelsRoute, `{"channels":[{"id":8,"name":"lab"},{"id":7,"name":"old"}]}`, core.TransportScopeChanged},
-		"name no longer used": {channelsRoute, `{"channels":[{"id":7,"name":"new"}]}`, core.TransportNotFound},
+		"name no longer used": {channelsRoute, `{"channels":[{"id":7,"name":"new"}]}`, bad},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, c, scope := newStub(t)
@@ -291,7 +300,7 @@ func TestStrangeLists(t *testing.T) {
 			wantKind(t, err, tt.want)
 			_, err = c.Events(t.Context(), scope, 0)
 			wantKind(t, err, tt.want)
-			_, err = c.Reply(t.Context(), core.Event{ID: 5, Scope: scope}, core.Reply{Text: "no"})
+			_, err = c.Reply(t.Context(), trigger(scope, 5), core.Reply{Text: "no"})
 			wantKind(t, err, tt.want)
 			if len(s.posts) != 0 {
 				t.Error("something was posted")
@@ -343,9 +352,11 @@ func TestRefusals(t *testing.T) {
 		{401, `{"code":"unauthorized"}`, core.TransportUnauthorized},
 		{401, ``, core.TransportUnauthorized},
 		{403, `{"code":"forbidden"}`, core.TransportForbidden},
+		{403, `<html>`, core.TransportBadResponse},
 		{403, `{"code":"channel_announcement_only"}`, core.TransportForbidden},
 		{403, `{"code":"bot_route"}`, core.TransportBotProfile},
-		{404, `{"code":"channel_not_found"}`, core.TransportNotFound},
+		{404, `{"code":"thread_not_found"}`, core.TransportNotFound},
+		{404, `{"code":"NOT_FOUND"}`, core.TransportBadResponse},
 		{404, `404 page not found`, core.TransportBadResponse},
 		{409, `{"code":"channel_archived"}`, core.TransportRejected},
 		{413, `{"code":"request_too_large"}`, core.TransportRejected},
@@ -359,7 +370,7 @@ func TestRefusals(t *testing.T) {
 			s.set(messagesRoute, page(0, message(5, "")))
 			s.header.Set("Retry-After", "7")
 			s.status[postRoute], s.answers[postRoute] = tt.status, tt.body
-			_, err := c.Reply(t.Context(), core.Event{ID: 5, Scope: scope}, core.Reply{Text: "answer"})
+			_, err := c.Reply(t.Context(), trigger(scope, 5), core.Reply{Text: "answer"})
 			wantKind(t, err, tt.want)
 			if want := []string{`{"body":"answer","thread_root_id":5}`}; !slices.Equal(s.posts, want) {
 				t.Errorf("posted %q, want exactly %q", s.posts, want)
@@ -376,11 +387,12 @@ func TestRefusals(t *testing.T) {
 
 func TestStrangeAnswerToAPost(t *testing.T) {
 	for _, answer := range []string{``, `{}`, `{"message":null}`, `{"message":{"id":6}}`,
-		`{"message":` + message(6, "") + `}`, `{"message":` + message(6, `,"thread_root_id":4`) + `}`} {
+		`{"message":` + message(6, "") + `}`, `{"message":` + message(6, `,"thread_root_id":4`) + `}`,
+		`{"message":` + message(6, `,"thread_root_id":5,"audience":{"kind":"principals","principal_ids":[3,9]}`) + `}`} {
 		s, c, scope := newStub(t)
 		s.set(messagesRoute, page(0, message(5, "")))
 		s.set(postRoute, answer)
-		id, err := c.Reply(t.Context(), core.Event{ID: 5, Scope: scope}, core.Reply{Text: "answer"})
+		id, err := c.Reply(t.Context(), trigger(scope, 5), core.Reply{Text: "answer"})
 		wantKind(t, err, core.TransportBadResponse)
 		if id != 0 || len(s.posts) != 1 {
 			t.Errorf("%s: id %d after %d posts", answer, id, len(s.posts))
@@ -409,7 +421,14 @@ func TestReplyChecksTheMessageItself(t *testing.T) {
 	open := s.Post(lab, ana, core.ChannelAudience, "open")
 	removed := s.PostReply(lab, ana, open, "removed")
 	s.Remove(removed)
-	_, err = c.Reply(t.Context(), core.Event{ID: removed, Scope: scope}, core.Reply{Text: "no"})
+	get := func(id int64) core.Event {
+		e, err := c.Event(t.Context(), scope, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return *e
+	}
+	_, err = c.Reply(t.Context(), get(removed), core.Reply{Text: "no"})
 	wantKind(t, err, core.TransportNotFound)
 
 	// Eve was away for one message, and is back. The event claims that she saw it.
@@ -418,8 +437,9 @@ func TestReplyChecksTheMessageItself(t *testing.T) {
 	s.Leave(lab, eve)
 	private := s.PostReply(lab, ana, root, "without eve")
 	s.Join(lab, eve)
-	scope.Audience = all
-	_, err = c.Reply(t.Context(), core.Event{ID: private, Scope: scope}, core.Reply{Text: "no"})
+	claim := get(private)
+	claim.Scope.Audience = all
+	_, err = c.Reply(t.Context(), claim, core.Reply{Text: "no"})
 	wantKind(t, err, core.TransportRejected)
 
 	es, err := c.Recent(t.Context(), scope, 1)
@@ -428,9 +448,222 @@ func TestReplyChecksTheMessageItself(t *testing.T) {
 	}
 }
 
+// A name can lead anywhere, so with plain http every connection must be checked.
+// internal/boundedhttp tests that LocalOnly does so.
 func TestPlainHTTPStaysLocal(t *testing.T) {
-	if !httpOptions("http", time.Second).LocalOnly || httpOptions("https", time.Second).LocalOnly {
-		t.Error("the token could travel unencrypted, or no public server could be used")
+	for server, want := range map[string]bool{"http://conch.lan": true, "HTTP://conch.lan": true, "https://conch.lan": false} {
+		if got := connect(t, server, "x").http.LocalOnly(); got != want {
+			t.Errorf("%s: only local = %v", server, got)
+		}
+	}
+}
+
+// After a restore from a backup, Conch uses ids again.
+func TestReplyToAnotherMessageWithTheSameID(t *testing.T) {
+	for name, change := range map[string]func(*core.Event){
+		"author": func(e *core.Event) { e.Author.ID = 9 },
+		"time":   func(e *core.Event) { e.CreatedAt = e.CreatedAt.Add(time.Second) },
+		"thread": func(e *core.Event) { e.ThreadRootID = 2 },
+	} {
+		s, c, scope := newStub(t)
+		s.set(messagesRoute, page(0, message(5, "")))
+		e := trigger(scope, 5)
+		change(&e)
+		_, err := c.Reply(t.Context(), e, core.Reply{Text: "no"})
+		wantKind(t, err, core.TransportRejected)
+		if len(s.posts) != 0 {
+			t.Errorf("another %s: something was posted", name)
+		}
+	}
+}
+
+// The runner forgets claims when a message is gone, so a doubtful answer must
+// not say so.
+func TestDoubtfulAnswersAreNotNotFound(t *testing.T) {
+	for name, tt := range map[string]struct {
+		do   func(*stub)
+		want core.TransportErrorKind
+	}{
+		"gone":                {func(*stub) {}, core.TransportNotFound},
+		"only a later one":    {func(s *stub) { s.answers[messagesRoute] = page(6, message(6, "")) }, core.TransportNotFound},
+		"an earlier one":      {func(s *stub) { s.answers[messagesRoute] = page(0, message(4, "")) }, core.TransportBadResponse},
+		"empty, but has more": {func(s *stub) { s.answers[messagesRoute] = page(9) }, core.TransportBadResponse},
+		"no longer a member": {func(s *stub) {
+			s.status[messagesRoute], s.answers[messagesRoute] = 404, `{"code":"channel_not_found"}`
+			s.answers[channelsRoute] = `{"channels":[]}`
+		}, core.TransportNotFound},
+		"channel missing, but listed": {func(s *stub) {
+			s.status[messagesRoute], s.answers[messagesRoute] = 404, `{"code":"channel_not_found"}`
+		}, core.TransportBadResponse},
+		"found, but no member list": {func(s *stub) {
+			s.answers[messagesRoute] = page(0, message(5, ""))
+			s.status[membersRoute], s.answers[membersRoute] = 404, `{"code":"channel_not_found"}`
+			s.answers[channelsRoute] = `{"channels":[]}`
+		}, core.TransportBadResponse},
+		"found, but not listed": {func(s *stub) {
+			s.answers[messagesRoute] = page(0, message(5, ""))
+			s.answers[channelsRoute] = `{"channels":[]}`
+		}, core.TransportBadResponse},
+		"gone, but not listed":      {func(s *stub) { s.answers[channelsRoute] = `{"channels":[]}` }, core.TransportBadResponse},
+		"gone from another channel": {func(s *stub) { s.answers[channelsRoute] = `{"channels":[{"id":8,"name":"lab"}]}` }, core.TransportScopeChanged},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, c, scope := newStub(t)
+			tt.do(s)
+			_, err := c.Event(t.Context(), scope, 5)
+			wantKind(t, err, tt.want)
+		})
+	}
+}
+
+// Conch passes on payloads of any depth, and Go's decoder has a limit.
+func TestDeepPayload(t *testing.T) {
+	for _, depth := range []int{maxDepth, 9_998, 90_000} {
+		for _, brackets := range []string{"[]", "{}"} {
+			open, end := brackets[:1], brackets[1:]
+			if open == "{" {
+				open = `{"a\\\"}]":`
+			}
+			deep := strings.Repeat(open, depth-1) + brackets + strings.Repeat(end, depth-1)
+			s, c, scope := newStub(t)
+			s.set(messagesRoute, page(0, message(5, `,"payload":{"schema":"x.y.v1","data":`+deep+`}`), message(6, `,"thread_root_id":5`)))
+			p, err := c.Events(t.Context(), scope, 0)
+			if err != nil || len(p.Events) != 2 || p.Events[0].Text != "hi" || p.Events[1].ThreadRootID != 5 {
+				t.Errorf("%d deep %s: %v, %v", depth, brackets, p, err)
+			}
+		}
+	}
+}
+
+func FuzzFlatten(f *testing.F) {
+	f.Add(`{"a":[1,"]\\\"[",{}],"b":null}`)
+	f.Add(strings.Repeat("[", 40) + `"\\"` + strings.Repeat("]", 40))
+	f.Fuzz(func(t *testing.T, in string) {
+		var before, after any
+		if json.Unmarshal([]byte(in), &before) != nil {
+			return
+		}
+		if err := json.Unmarshal(flatten([]byte(in)), &after); err != nil {
+			t.Fatalf("%q can't be read any more: %v", in, err)
+		}
+		if fmt.Sprint(cut(before, 0)) != fmt.Sprint(after) {
+			t.Errorf("%q became %v", in, after)
+		}
+	})
+}
+
+// cut is what flatten should do.
+func cut(v any, depth int) any {
+	switch v := v.(type) {
+	case []any:
+		if depth == maxDepth {
+			return 0
+		}
+		for i := range v {
+			v[i] = cut(v[i], depth+1)
+		}
+	case map[string]any:
+		if depth == maxDepth {
+			return 0
+		}
+		for k := range v {
+			v[k] = cut(v[k], depth+1)
+		}
+	}
+	return v
+}
+
+// An answer of allowed size must not expand to far more memory.
+func TestManyTinyItems(t *testing.T) {
+	for _, item := range []string{"{},", "0,", `{"id":1},`, "[],"} {
+		s, c, scope := newStub(t)
+		list := "[" + strings.Repeat(item, 7<<20/len(item)) + "0]"
+		s.set(messagesRoute, `{"messages":`+list+`}`)
+		s.set(membersRoute, `{"members":`+list+`}`)
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		_, err := c.Events(t.Context(), scope, 0)
+		wantKind(t, err, core.TransportBadResponse)
+		_, err = c.Members(t.Context(), scope)
+		wantKind(t, err, core.TransportBadResponse)
+		runtime.ReadMemStats(&after)
+		if mb := (after.TotalAlloc - before.TotalAlloc) >> 20; mb > 200 {
+			t.Errorf("%s allocated %d MiB", item, mb)
+		}
+	}
+}
+
+// If a page takes too long, the next call asks for fewer messages, and later
+// ones for more again.
+func TestSlowPagesShrink(t *testing.T) {
+	var mu sync.Mutex
+	var limits []string
+	slow := true
+	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/channels"):
+			_, _ = io.WriteString(w, `{"channels":[{"id":7,"name":"lab"}]}`)
+			return
+		case strings.HasSuffix(r.URL.Path, "/members"):
+			_, _ = io.WriteString(w, `{"members":[]}`)
+			return
+		}
+		limit := r.URL.Query().Get("limit")
+		mu.Lock()
+		limits = append(limits, limit)
+		wait := slow && limit != "1"
+		mu.Unlock()
+		if wait {
+			<-r.Context().Done()
+			return
+		}
+		_, _ = io.WriteString(w, page(0, message(5, "")))
+	}))
+	defer h.Close()
+	c, err := New(Config{Server: h.URL, Token: token(t, "x"), Timeout: 200 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope, err := c.Resolve(t.Context(), "lab")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 6 {
+		mu.Lock()
+		slow = i < 3
+		mu.Unlock()
+		_, err := c.Events(t.Context(), scope, 0)
+		if i < 2 {
+			wantKind(t, err, core.TransportTimeout)
+		} else if err != nil {
+			t.Errorf("call %d: %v", i, err)
+		}
+	}
+	if want := []string{"100", "10", "1", "10", "100", "100"}; !slices.Equal(limits, want) {
+		t.Errorf("asked for %v messages, want %v", limits, want)
+	}
+}
+
+func TestReplyTooLarge(t *testing.T) {
+	s, c, scope := newStub(t)
+	s.set(messagesRoute, page(0, message(5, "")))
+	_, err := c.Reply(t.Context(), trigger(scope, 5), core.Reply{Text: strings.Repeat("a", maxRequest)})
+	wantKind(t, err, core.TransportRejected)
+	if len(s.posts) != 0 {
+		t.Error("it was sent")
+	}
+}
+
+func TestFailuresAreToldApart(t *testing.T) {
+	for in, want := range map[boundedhttp.Error]core.TransportErrorKind{
+		boundedhttp.UnknownHost: core.TransportUnknownHost,
+		boundedhttp.Blocked:     core.TransportBlocked,
+		boundedhttp.Unavailable: core.TransportUnavailable,
+		boundedhttp.Timeout:     core.TransportTimeout,
+		boundedhttp.Canceled:    core.TransportTimeout,
+		boundedhttp.Redirected:  core.TransportBadResponse,
+	} {
+		wantKind(t, transportError(in), want)
 	}
 }
 
@@ -581,11 +814,17 @@ func TestPathIsPartOfTheScope(t *testing.T) {
 	defer h.Close()
 	scopes := map[core.Scope]bool{}
 	for _, path := range []string{"", "/c/one", "/c/two"} {
-		s, err := connect(t, h.URL+path, "x").Resolve(t.Context(), "lab")
+		c := connect(t, h.URL+path, "x")
+		s, err := c.Resolve(t.Context(), "lab")
 		if err != nil || s.Validate() != nil {
 			t.Fatalf("%v, %v", s, err)
 		}
 		scopes[s] = true
+		for old := range scopes {
+			if _, err := c.Members(t.Context(), old); old != s {
+				wantKind(t, err, core.TransportNotFound) // refused without a request
+			}
+		}
 	}
 	if len(scopes) != 3 || !scopes[core.Scope{Instance: h.URL, Community: core.DefaultCommunity, ChannelID: 7, Audience: core.ChannelAudience}] {
 		t.Errorf("scopes = %v", scopes)
@@ -649,10 +888,9 @@ func TestConchFixtures(t *testing.T) {
 		}
 	}
 
-	var list wireMessages
-	fixture(t, "list-messages-response-v2", &list)
-	if list.Messages == nil || len(*list.Messages) != 4 || list.NextAfter != 45 {
-		t.Errorf("list-messages-response-v2 = %+v", list)
+	raw := func(name string) []byte { return conchsrc.ReadFile(t, "pkg/schema/testdata/"+name+".json") }
+	if w, err := readMessages(raw("list-messages-response-v2"), pageSize); err != nil || len(w.list) != 4 || w.next != 45 {
+		t.Errorf("list-messages-response-v2 = %+v, %v", w, err)
 	}
 	var posted wirePosted
 	fixture(t, "post-message-response-v2", &posted)
@@ -667,9 +905,7 @@ func TestConchFixtures(t *testing.T) {
 		t.Errorf("we post %v, and Conch's example is %v", sent, want)
 	}
 
-	var members wireMembers
-	fixture(t, "list-channel-members-response-v1", &members)
-	if ps, err := members.principals(); err != nil || len(ps) != 2 || ps[0].ID != 2 || ps[0].Kind != 0 {
+	if ps, err := readMembers(raw("list-channel-members-response-v1")); err != nil || len(ps) != 2 || ps[0].ID != 2 || ps[0].Kind != 0 {
 		t.Errorf("list-channel-members-response-v1 = %v, %v", ps, err)
 	}
 	for name, check := range map[string]func(core.Principal) bool{
@@ -678,20 +914,12 @@ func TestConchFixtures(t *testing.T) {
 			return p.Kind == core.KindHuman && p.Guest && p.HistoryAfter != nil && *p.HistoryAfter == 4120
 		},
 	} {
-		var one json.RawMessage
-		fixture(t, name, &one)
-		var w wireMembers
-		if err := json.Unmarshal([]byte(`{"members":[`+string(one)+`]}`), &w); err != nil {
-			t.Fatal(err)
-		}
-		if ps, err := w.principals(); err != nil || !check(ps[0]) {
+		if ps, err := readMembers([]byte(`{"members":[` + string(raw(name)) + `]}`)); err != nil || !check(ps[0]) {
 			t.Errorf("%s = %v, %v", name, ps, err)
 		}
 	}
 
-	var channels wireChannels
-	fixture(t, "list-channels-response", &channels)
-	if id, err := channels.find("ops"); err != nil || id != 8 {
+	if id, err := findChannel(raw("list-channels-response"), "ops"); err != nil || id != 8 {
 		t.Errorf("list-channels-response: ops = %d, %v", id, err)
 	}
 	for name, guest := range map[string]bool{"whoami-response-v1": false, "whoami-response-v1-guest": true, "whoami-response-v1-operator-auth": false} {
@@ -704,7 +932,7 @@ func TestConchFixtures(t *testing.T) {
 	for name, kind := range map[string]core.TransportErrorKind{
 		"error-bot-route": core.TransportBotProfile, "error-channel-announcement-only": core.TransportForbidden,
 	} {
-		body := conchsrc.ReadFile(t, "pkg/schema/testdata/"+name+".json")
+		body := raw(name)
 		s, c, scope := newStub(t)
 		s.status[messagesRoute], s.answers[messagesRoute] = 403, string(body)
 		_, err := c.Events(t.Context(), scope, 0)

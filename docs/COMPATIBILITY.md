@@ -27,11 +27,12 @@ RPG's [contract page](https://github.com/njdaniel/conch-rpg/blob/91dc2a3d370c9f2
 `transport/conch` calls exactly the first five, and a test compares the calls with this table. What to know when using it:
 
 - **Channels are found by name.** Conch's routes take a name, which can come to mean another channel. The client compares the channel id in every message, and asks for the channel list with each call. If the name means another channel, the call fails as `scope_changed`. A renamed channel isn't followed.
-- **Requests for each call.** A poll that finds nothing takes two, of which one counts towards a rate limit on `messages.read`. One with messages takes three, two of them counted, because the authors' kind and history bound come from the member list. A reply reads the message and its thread again first: up to five counted reads for a whisper.
+- **Requests for each call.** A poll that finds nothing takes two, of which one counts towards a rate limit on `messages.read`. One with messages normally takes three, two of them counted, because the authors' kind and history bound come from the member list. Very large messages can add two more, both counted. A reply reads the message and its thread again first: up to five counted reads for a whisper.
 - **Addresses.** Plain `http` is accepted only to loopback and private addresses, checked on every connection. Everything else needs `https`, including shared addresses such as Tailscale's `100.64.0.0/10`. A path in the address becomes the community in the scope, so changing it starts with fresh state.
 - **Names ending in `.local`** may not be found (`unknown_host`), because Go's own resolver doesn't use mDNS.
-- **Very large messages.** The client accepts 8 MiB per answer, which any one message fits in, and asks for fewer messages if a page is larger. The context for an answer can then hold fewer messages.
-- **An audience kind that Conch adds later** makes a message unreadable: it is skipped, never taken for channel-wide. Any other missing or malformed field that the client needs fails as `bad_response`.
+- **Very large messages.** The client accepts 8 MiB per answer, which any one message fits in, and asks for fewer messages if a page is larger or takes longer than the timeout. The context for an answer can then hold fewer messages. A single message that takes longer than the timeout does hold up its channel, so on a slow link choose a longer one.
+- **An audience kind that Conch adds later** makes a message unreadable: it is skipped, never taken for channel-wide. Any other missing or malformed field that the client needs fails the call, normally as `bad_response`. Only an unknown principal kind is accepted, as neither a person nor an agent.
+- **"Not found"** is reported only if Conch itself says so, with a code this client knows, and nothing else in the same call contradicts it. The runner forgets claims because of it.
 
 ## Model servers tested
 

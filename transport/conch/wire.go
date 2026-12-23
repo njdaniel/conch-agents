@@ -3,6 +3,7 @@ package conch
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"time"
 
 	"github.com/njdaniel/conch-agents/core"
@@ -11,6 +12,102 @@ import (
 // The parts of Conch's JSON that this library uses. Conch's documentation and
 // fixtures are the contract. Fields that aren't here are ignored. A pointer is a
 // field that must be there: without it the answer is refused, not guessed at.
+
+// maxDepth is far deeper than anything this library reads.
+const maxDepth = 16
+
+// flatten replaces each value nested deeper than that with a zero, in place.
+// Conch passes on payloads of any depth, and encoding/json refuses a whole
+// answer because of one, so a single message could block its channel.
+func flatten(b []byte) []byte {
+	out, depth, inString := b[:0], 0, false
+	for i := 0; i < len(b); i++ {
+		c := b[i]
+		wasDeep := depth > maxDepth
+		switch {
+		case inString && c == '\\' && i+1 < len(b):
+			if !wasDeep {
+				out = append(out, c)
+			}
+			i++
+			c = b[i]
+		case c == '"':
+			inString = !inString
+		case inString:
+		case c == '{' || c == '[':
+			if depth++; depth == maxDepth+1 {
+				out = append(out, '0')
+			}
+		case c == '}' || c == ']':
+			depth--
+		}
+		if !wasDeep && depth <= maxDepth {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// decode reads one object.
+func decode(body []byte, out any) error {
+	if json.Unmarshal(flatten(body), out) != nil {
+		return fail(core.TransportBadResponse)
+	}
+	return nil
+}
+
+// decodeList reads an object that holds a list, and gives each item to f as it
+// is read. A hostile answer can hold millions of tiny items, which would take
+// far more memory than the answer itself. next is the object's next_after.
+func decodeList[T any](body []byte, name string, f func(T) error) (next int64, err error) {
+	bad := fail(core.TransportBadResponse)
+	d := json.NewDecoder(bytes.NewReader(flatten(body)))
+	if t, err := d.Token(); err != nil || t != json.Delim('{') {
+		return 0, bad
+	}
+	found := false
+	for d.More() {
+		key, err := d.Token()
+		if err != nil {
+			return 0, bad
+		}
+		switch key {
+		case name:
+			if t, err := d.Token(); found || err != nil || t != json.Delim('[') {
+				return 0, bad
+			}
+			found = true
+			for d.More() {
+				var item T
+				if d.Decode(&item) != nil {
+					return 0, bad
+				}
+				if err := f(item); err != nil {
+					return 0, err
+				}
+			}
+			if _, err := d.Token(); err != nil {
+				return 0, bad
+			}
+		case "next_after":
+			if d.Decode(&next) != nil {
+				return 0, bad
+			}
+		default:
+			var ignored json.RawMessage
+			if d.Decode(&ignored) != nil {
+				return 0, bad
+			}
+		}
+	}
+	if _, err := d.Token(); err != nil || !found {
+		return 0, bad
+	}
+	if _, err := d.Token(); err != io.EOF {
+		return 0, bad
+	}
+	return next, nil
+}
 
 type wireError struct {
 	Code string `json:"code"`
@@ -35,56 +132,51 @@ func (w wireWhoAmI) principal() (core.Principal, error) {
 	return core.Principal{ID: *w.ID, Kind: kind, Name: *w.Name, Guest: w.Class == "guest" || present(w.Guest)}, nil
 }
 
-type wireChannels struct {
-	Channels *[]struct {
-		ID   *int64  `json:"id"`
-		Name *string `json:"name"`
-	} `json:"channels"`
+type wireChannel struct {
+	ID   *int64  `json:"id"`
+	Name *string `json:"name"`
 }
 
-func (w wireChannels) find(name string) (int64, error) {
-	if w.Channels == nil {
-		return 0, fail(core.TransportBadResponse)
-	}
+// findChannel returns the id of the channel with a name, or noChannel.
+func findChannel(body []byte, name string) (int64, error) {
+	bad := fail(core.TransportBadResponse)
 	var found int64
-	for _, c := range *w.Channels {
+	_, err := decodeList(body, "channels", func(c wireChannel) error {
 		if c.ID == nil || *c.ID <= 0 || c.Name == nil || *c.Name == "" {
-			return 0, fail(core.TransportBadResponse)
+			return bad
 		}
-		if *c.Name != name {
-			continue
+		if *c.Name == name {
+			if found != 0 {
+				return bad // names are unique
+			}
+			found = *c.ID
 		}
-		if found != 0 {
-			return 0, fail(core.TransportBadResponse) // names are unique
-		}
-		found = *c.ID
+		return nil
+	})
+	if err != nil {
+		return 0, err
 	}
 	// As a part of an address, these two would lead to another route.
 	if found == 0 || name == "." || name == ".." {
-		return 0, fail(core.TransportNotFound)
+		return 0, noChannel
 	}
 	return found, nil
 }
 
-type wireMembers struct {
-	Members *[]struct {
-		ID           *int64          `json:"principal_id"`
-		Kind         string          `json:"kind"`
-		Name         string          `json:"name"`
-		HistoryAfter int64           `json:"history_after"`
-		Guest        json.RawMessage `json:"guest"`
-	} `json:"members"`
+type wireMember struct {
+	ID           *int64          `json:"principal_id"`
+	Kind         string          `json:"kind"`
+	Name         string          `json:"name"`
+	HistoryAfter int64           `json:"history_after"`
+	Guest        json.RawMessage `json:"guest"`
 }
 
-func (w wireMembers) principals() ([]core.Principal, error) {
-	if w.Members == nil {
-		return nil, fail(core.TransportBadResponse)
-	}
+func readMembers(body []byte) ([]core.Principal, error) {
 	seen := map[int64]bool{}
-	out := make([]core.Principal, 0, len(*w.Members))
-	for _, m := range *w.Members {
+	out := []core.Principal{}
+	_, err := decodeList(body, "members", func(m wireMember) error {
 		if m.ID == nil || *m.ID <= 0 || seen[*m.ID] || m.HistoryAfter < 0 {
-			return nil, fail(core.TransportBadResponse)
+			return fail(core.TransportBadResponse)
 		}
 		seen[*m.ID] = true
 		p := core.Principal{ID: *m.ID, Name: m.Name, Guest: present(m.Guest)}
@@ -95,13 +187,34 @@ func (w wireMembers) principals() ([]core.Principal, error) {
 			p.HistoryAfter = &m.HistoryAfter
 		}
 		out = append(out, p)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
 }
 
 type wireMessages struct {
-	Messages  *[]wireMessage `json:"messages"`
-	NextAfter int64          `json:"next_after"`
+	list []wireMessage
+	next int64 // where the next page starts, or zero
+}
+
+func readMessages(body []byte, limit int) (w wireMessages, err error) {
+	w.next, err = decodeList(body, "messages", func(m wireMessage) error {
+		if len(w.list) == limit {
+			return fail(core.TransportBadResponse)
+		}
+		w.list = append(w.list, m)
+		return nil
+	})
+	if err == nil && w.next < 0 {
+		err = fail(core.TransportBadResponse)
+	}
+	if err != nil {
+		return wireMessages{}, err
+	}
+	return w, nil
 }
 
 const messageSchema = "conch.message.v2"

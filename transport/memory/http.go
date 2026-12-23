@@ -72,7 +72,13 @@ func (s *Server) answer(w http.ResponseWriter, r *http.Request, handle func(*req
 		if te.RetryAfter > 0 {
 			w.Header().Set("Retry-After", strconv.Itoa(int(te.RetryAfter/time.Second)))
 		}
-		writeJSON(w, status, wireRefusal{te.Kind.String()})
+		code := te.Kind.String()
+		if err == noChannel {
+			code = "channel_not_found"
+		} else if te.Kind == core.TransportNotFound {
+			code = "thread_not_found" // the only other thing that this can look for
+		}
+		writeJSON(w, status, wireRefusal{code})
 	case r.Method == http.MethodPost:
 		writeJSON(w, http.StatusCreated, out)
 	default:
@@ -98,12 +104,14 @@ func (s *Server) handle(r *http.Request, body []byte, handle func(*request) (any
 	return nil, 0, refuse(core.TransportUnauthorized)
 }
 
+var noChannel = refuse(core.TransportNotFound)
+
 // channel finds a channel by name, as Conch does. A stranger gets the same
 // answer as for a missing one.
 func (r *request) channel() (*channel, error) {
 	ch := r.s.named(r.PathValue("channel"))
 	if ch == nil || ch.members[r.me.id] == nil {
-		return nil, refuse(core.TransportNotFound)
+		return nil, noChannel
 	}
 	return ch, nil
 }
