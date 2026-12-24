@@ -280,6 +280,12 @@ func TestRemoveNonce(t *testing.T) {
 			t.Errorf("%q\n got %q\nwant %q", text, got, want)
 		}
 	}
+	// The last digit of the first nonce, written as "@", also looks like the
+	// start of the second one's tag.
+	const a = "498d0c7be1f25a6398d47bc0e6f1253a"
+	if got := RemoveNonce("Hi "+a[:31]+"@"+a+" there", a); got != "Hi  there" {
+		t.Errorf("overlapping: %q", got)
+	}
 	if got := RemoveNonce("keep this", ""); got != "keep this" {
 		t.Errorf("without a nonce: %q", got)
 	}
