@@ -9,7 +9,7 @@ import (
 // required: a missing limit isn't permission.
 type Limits struct {
 	Concurrent        int // events being answered at once, in all channels together
-	Queue             int // events waiting in one channel; more are dropped
+	Queue             int // events waiting in one channel; more are dropped. One person may have a quarter of it
 	RepliesPerMinute  int // in all channels together
 	TriggersPerPerson int // for one author in all channels, in each minute of reading, not of writing
 	RequestBytes      int // the longest message that is answered

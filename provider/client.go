@@ -54,7 +54,8 @@ func (c *Client) PostJSON(ctx context.Context, path string, header http.Header, 
 
 	res, err := c.http.Do(withoutValues{ctx}, http.MethodPost, c.endpoint.url+path, h, body)
 	if err != nil {
-		return &core.ProviderError{Kind: failureKind(err)}
+		return &core.ProviderError{Kind: failureKind(err), NotSent: errors.Is(err, boundedhttp.NotConnected) ||
+			errors.Is(err, boundedhttp.UnknownHost) || errors.Is(err, boundedhttp.Blocked)}
 	}
 	if res.Status >= 400 {
 		return &core.ProviderError{Kind: statusKind(res.Status), RetryAfter: res.RetryAfter}

@@ -106,7 +106,7 @@ func TestOrderAndConcurrency(t *testing.T) {
 		w.server.Join(other, w.ana)
 		w.server.Grant(w.bot, other, "read", "post")
 		w.channels = []string{"lab", "other"}
-		w.limits.TriggersPerPerson = 100
+		w.limits.TriggersPerPerson, w.limits.Queue = 100, 100
 		var mu sync.Mutex
 		var order []string
 		running, most := map[int64]int{}, 0
@@ -494,17 +494,23 @@ func TestLimitsOnMessages(t *testing.T) {
 	t.Run("queue", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			w := newWorld(t)
+			// At most two may wait, and only one of each person's.
 			w.agent, w.limits.Queue, w.limits.TriggersPerPerson = echo(30*time.Second), 2, 100
+			bob, eve := joined(w, "bob", core.KindHuman), joined(w, "eve", core.KindHuman)
 			stop := w.start()
 			w.say("@bot running")
 			settle(5 * time.Second)
 			for range 5 {
 				w.say("@bot waiting")
 			}
+			fromBob := w.server.Post(w.lab, bob, core.ChannelAudience, "@bot bob")
+			fromEve := w.server.Post(w.lab, eve, core.ChannelAudience, "@bot eve")
 			settle(5 * time.Minute)
 			if n := w.count(w.bot); n != 3 {
 				t.Errorf("%d replies, want 1 running and 2 waiting", n)
 			}
+			w.wantReplies(fromBob, "re: \uff20bot bob")
+			w.wantReplies(fromEve)
 			w.wantCursor(int64(len(w.all())))
 			w.wantStopped(stop, nil)
 		})
@@ -820,4 +826,44 @@ func TestSeverityOfRefusals(t *testing.T) {
 			t.Errorf("%v: %v, want %v", kind, got, want)
 		}
 	}
+}
+
+// While Conch refuses its posts, an agent must not go on sending people's
+// messages to the model.
+func TestNoModelCallsWithoutLeaveToPost(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		p := mock.New()
+		w.provider = p
+		w.server.Grant(w.bot, w.lab, "read")
+		stop := w.start()
+		for range 5 {
+			w.say("@bot hi")
+			settle(10 * time.Second)
+		}
+		if n := len(p.Requests()); n != 1 {
+			t.Errorf("%d model calls, want 1 a minute", n)
+		}
+		settle(postPause)
+		w.say("@bot hi") // it tries again, and is refused
+		settle(5 * time.Second)
+		w.server.Grant(w.bot, w.lab, "read", "post")
+		early := w.say("@bot hi")
+		settle(5 * time.Second)
+		w.wantReplies(early)
+		// The fixed answer costs nothing, and shows that posting works.
+		if id := w.say("@bot model"); true {
+			settle(5 * time.Second)
+			if len(w.replies(id)) != 1 {
+				t.Error("no answer to the model command")
+			}
+		}
+		id := w.say("@bot hi")
+		settle(5 * time.Second)
+		w.wantReplies(id, "mock reply")
+		if n := len(p.Requests()); n != 3 {
+			t.Errorf("%d model calls, want 3", n)
+		}
+		w.wantStopped(stop, nil)
+	})
 }

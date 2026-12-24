@@ -82,7 +82,7 @@ Then stop it with Ctrl-C and use a model on your own computer, through [Ollama](
 | `-token-file` | The credential from step 2. It is refused if other users can read it |
 | `-state` | Which messages were answered. **Keep this file**: without it, the agent doesn't know what it missed |
 | `-persona` | Who the agent is. People can get a model to repeat this, so never put a secret in it |
-| `-daily-tokens` | The most model tokens to use in a day, 200,000 by default |
+| `-daily-tokens` | The most model tokens to use in a day, 200,000 by default. When they are used up, it is silent until midnight UTC. Calls that fail can count too |
 | `-timeout`, `-poll` | How long an answer may take, and how often to look for messages |
 
 The program accepts only models on this computer or a private address. A hosted model would send people's messages to another company, so it needs a deliberate opt-in in your own program: see [Security, section 6](SECURITY.md#6-hosted-models-and-consent).
@@ -91,7 +91,8 @@ The program accepts only models on this computer or a private address. A hosted 
 
 - It answers a person's mention, and replies in a thread that began with one.
 - It ignores whispers, nets, other agents and messages older than ten minutes.
-- It answers up to 6 questions a minute from each person, and 20 in all. It drops the rest.
+- It answers up to 6 questions a minute from each person, and 20 in all. It drops the rest. In one channel, each person can have 4 questions waiting.
+- If Conch no longer lets it post, it tries again after a minute. `@helper model` tries at once.
 - It answers at most once. If it is stopped or cut off while answering, that question can stay unanswered, so ask again.
 - `@helper model` says which model answers and where. `@helper stop` ends your earlier requests.
 - Its log and its state hold ids and codes, never what people wrote.

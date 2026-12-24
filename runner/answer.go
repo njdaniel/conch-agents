@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/njdaniel/conch-agents/core"
@@ -177,6 +178,11 @@ func unbroken(recent []core.Event, id int64) []core.Event {
 	return out
 }
 
+// postPause is how long not to ask the model in a channel after Conch refused a
+// post to it. Until that is allowed again, people's messages would go to the
+// model for nothing.
+const postPause = time.Minute
+
 // answer does everything after the claim. Whatever goes wrong is final.
 func (c *channel) answer(ctx context.Context, it *item, p prepared) (core.Outcome, int64, string) {
 	limits := c.r.c.Limits
@@ -186,9 +192,12 @@ func (c *channel) answer(ctx context.Context, it *item, p prepared) (core.Outcom
 	if !c.r.allowReply() {
 		return core.OutcomeDropped, 0, "reply_limit"
 	}
+	wide := p.event.Scope.Audience == core.ChannelAudience
 	var text string
 	if c.r.c.Rules.Command(c.r.lastSelf(), p.event.Text) == core.CommandModel {
-		text = c.r.c.Model.Disclosure()
+		text = c.r.c.Model.Disclosure() // free, so it also tries whether posting works again
+	} else if wide && time.Now().Before(c.noPostUntil) {
+		return core.OutcomeDropped, 0, "may_not_post"
 	} else {
 		result, err := c.ask(it.ctx, core.Invocation{
 			Trigger: p.event,
@@ -216,6 +225,13 @@ func (c *channel) answer(ctx context.Context, it *item, p prepared) (core.Outcom
 	id, err := call(ctx, func(ctx context.Context) (int64, error) {
 		return c.r.c.Connection.transport.Reply(ctx, p.event, core.Reply{Text: text})
 	})
+	if wide {
+		c.noPostUntil = time.Time{}
+		if errors.Is(err, core.TransportForbidden) {
+			c.noPostUntil = time.Now().Add(postPause)
+			c.log.Error("not allowed to post", "event", p.event.ID, "pause", postPause)
+		}
+	}
 	if err != nil {
 		return core.OutcomeFailed, 0, code(err)
 	}

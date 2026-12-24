@@ -33,11 +33,13 @@ const (
 	Timeout
 	Canceled    // the caller's context was cancelled
 	Blocked     // the name or address leads somewhere not allowed
-	Unavailable // no connection, or it closed before any answer
+	Unavailable // the connection closed before any answer
 	Redirected
 	TooLarge
 	BadResponse // the answer wasn't valid HTTP, or was cut short
 	UnknownHost // the name has no address, or couldn't be looked up
+	// NotConnected means that there was no connection, so nothing was sent.
+	NotConnected
 )
 
 var errorNames = [...]string{
@@ -51,6 +53,7 @@ var errorNames = [...]string{
 	TooLarge:       "too_large",
 	BadResponse:    "bad_response",
 	UnknownHost:    "unknown_host",
+	NotConnected:   "not_connected",
 }
 
 func (e Error) Error() string {
@@ -151,8 +154,9 @@ func (c *Client) Do(ctx context.Context, method, rawURL string, header http.Head
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 
-	var answered atomic.Bool
+	var connected, answered atomic.Bool
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GotConn:              func(httptrace.GotConnInfo) { connected.Store(true) },
 		GotFirstResponseByte: func() { answered.Store(true) },
 	})
 	ctx = context.WithValue(ctx, callKey{}, ctx)
@@ -165,7 +169,11 @@ func (c *Client) Do(ctx context.Context, method, rawURL string, header http.Head
 	// RoundTrip, unlike http.Client, never follows a redirect.
 	res, err := c.transport.RoundTrip(req)
 	if err != nil {
-		return Response{}, reduce(ctx, err, answered.Load())
+		e := reduce(ctx, err, answered.Load())
+		if e == Unavailable && !connected.Load() {
+			e = NotConnected
+		}
+		return Response{}, e
 	}
 	defer func() { _ = res.Body.Close() }()
 

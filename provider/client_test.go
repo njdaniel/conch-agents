@@ -190,7 +190,20 @@ func TestFailures(t *testing.T) {
 			if strings.Contains(out, "SENTINEL") {
 				t.Errorf("leaked: %s", out)
 			}
+			if pe.NotSent {
+				t.Error("the server got it, so it may have cost something")
+			}
 		})
+	}
+}
+
+func TestNotSent(t *testing.T) {
+	s := httptest.NewServer(nil)
+	s.Close() // nothing listens there now
+	err := newClient(t, s.URL, 10*time.Second).PostJSON(context.Background(), "/chat", nil, 1, new(answer))
+	var pe *core.ProviderError
+	if !errors.As(err, &pe) || pe.Kind != core.ProviderUnavailable || !pe.NotSent {
+		t.Errorf("got %#v", err)
 	}
 }
 

@@ -54,7 +54,7 @@ func TestNoTextOrSecretIsLoggedOrStored(t *testing.T) {
 	path := statePath(t)
 	file := w.openFile(path)
 	w.store, w.poll = file, 5*time.Millisecond
-	w.limits.TriggersPerPerson = 100
+	w.limits.TriggersPerPerson, w.limits.Queue = 100, 100
 	w.limits.RequestBytes = 1000
 	if w.provider, err = openai.New(openai.Config{Endpoint: endpoint, Model: "m", Key: loaded, Timeout: 10 * time.Second}); err != nil {
 		t.Fatal(err)

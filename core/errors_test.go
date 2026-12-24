@@ -16,7 +16,7 @@ func TestErrorTextIsACode(t *testing.T) {
 		n := uint8(i)
 		for _, err := range []error{
 			InputError(n), ProviderErrorKind(n), TransportErrorKind(n), StateError(n),
-			&ProviderError{ProviderErrorKind(n), time.Second},
+			&ProviderError{Kind: ProviderErrorKind(n), RetryAfter: time.Second},
 			&TransportError{TransportErrorKind(n), time.Second},
 		} {
 			if !code.MatchString(err.Error()) {
@@ -38,7 +38,7 @@ func TestErrorsCannotHoldText(t *testing.T) {
 		}
 		for i := range typ.NumField() {
 			switch f := typ.Field(i); f.Type.Kind() {
-			case reflect.Uint8, reflect.Int64:
+			case reflect.Uint8, reflect.Int64, reflect.Bool:
 			default:
 				t.Errorf("%s.%s is a %s", typ, f.Name, f.Type)
 			}

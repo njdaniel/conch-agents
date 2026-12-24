@@ -62,6 +62,9 @@ func (k ProviderErrorKind) Error() string  { return "provider: " + k.String() }
 // ProviderError is what a Provider returns when a call fails.
 type ProviderError struct {
 	Kind ProviderErrorKind
+	// NotSent means that the request certainly never reached the provider, so
+	// it used no tokens. If that isn't certain, leave it false.
+	NotSent bool
 	// RetryAfter is zero if the provider gave none. It comes from outside, so a
 	// caller must limit it: it may be negative or huge.
 	RetryAfter time.Duration

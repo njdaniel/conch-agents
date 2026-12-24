@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -142,8 +143,76 @@ func TestFailedCallStaysCharged(t *testing.T) {
 		if _, err := m.Chat(context.Background(), ask); !errors.Is(err, core.ProviderUnavailable) {
 			t.Fatal(err)
 		}
-		if _, err := m.Chat(context.Background(), ask); !errors.Is(err, core.ProviderRateLimited) {
-			t.Errorf("a second call: %v", err)
+		time.Sleep(time.Minute) // until the provider may be asked again
+		if _, err := m.Chat(context.Background(), ask); !errors.Is(err, core.ProviderRateLimited) || len(p.Requests()) != 1 {
+			t.Errorf("a second call: %v, %d requests", err, len(p.Requests()))
+		}
+	})
+}
+
+// A call that never reached the provider cost nothing, however often it fails.
+func TestUnsentCallIsNotCharged(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		unsent := mock.Step{Err: &core.ProviderError{Kind: core.ProviderUnavailable, NotSent: true}}
+		p := mock.New(unsent, unsent, unsent, mock.Step{Text: "pong"})
+		m := budgeted(t, p, state.NewMemoryBudget(), 1)
+		for range 3 {
+			if _, err := m.Chat(context.Background(), ask); !errors.Is(err, core.ProviderUnavailable) {
+				t.Fatal(err)
+			}
+			time.Sleep(time.Minute)
+		}
+		if _, err := m.Chat(context.Background(), ask); err != nil {
+			t.Errorf("after the outage: %v", err)
+		}
+	})
+}
+
+// During an outage only few calls may be tried, because each can be charged.
+func TestOutageIsNotTriedByEveryQuestion(t *testing.T) {
+	for _, kind := range []core.ProviderErrorKind{core.ProviderUnavailable, core.ProviderTimeout} {
+		synctest.Test(t, func(t *testing.T) {
+			down := mock.Step{Err: &core.ProviderError{Kind: kind}}
+			p := mock.New(down, down, down, down, mock.Step{Text: "pong"}, down, mock.Step{Text: "pong"})
+			m := budgeted(t, p, state.NewMemoryBudget(), 100)
+			var at []time.Duration
+			start := time.Now()
+			for time.Since(start) < 18*time.Second {
+				before := len(p.Requests())
+				_, _ = m.Chat(context.Background(), ask)
+				if len(p.Requests()) > before {
+					at = append(at, time.Since(start))
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+			// Pauses of 1, 2, 4 and 8 seconds, of which it waits for the short
+			// ones. The answer ends them, so the next is of 1 second again.
+			for i := range at {
+				at[i] = at[i].Round(time.Second)
+			}
+			at = slices.Compact(at)
+			want := []time.Duration{0, 1, 3, 7, 15, 16, 17, 18}
+			for i := range want {
+				want[i] *= time.Second
+			}
+			if !slices.Equal(at, want) {
+				t.Errorf("%v: called after %v, want %v", kind, at, want)
+			}
+		})
+	}
+}
+
+// Somebody who stops their own request must not silence the agent for others.
+func TestStoppedCallIsNotAnOutage(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := mock.New(mock.Step{Delay: time.Hour}, mock.Step{Text: "pong"})
+		m := budgeted(t, p, state.NewMemoryBudget(), 100)
+		ctx, cancel := context.WithCancel(context.Background())
+		time.AfterFunc(time.Second, cancel)
+		_, _ = m.Chat(ctx, ask)
+		next := time.Now()
+		if _, err := m.Chat(context.Background(), ask); err != nil || time.Since(next) > 0 {
+			t.Errorf("the next call ended after %v with %v", time.Since(next), err)
 		}
 	})
 }
