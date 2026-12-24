@@ -239,3 +239,92 @@ func FuzzRemoveTags(f *testing.F) {
 		}
 	})
 }
+
+func TestRemoveNonce(t *testing.T) {
+	const n = "498d0c7be1f25a6398d47bc0e6f1a253"
+	open, end := "<request-"+n+">", "</request-"+n+">"
+	for text, want := range map[string]string{
+		open + "\nHello.\n" + end:                               "\nHello.\n",
+		"Hello " + n + ".":                                      "Hello .",
+		"\uff20request-" + n + " Hello":                         " Hello",
+		"@request-" + n + " Hello":                              " Hello",
+		"<REQUEST-" + strings.ToUpper(n) + ">Hello":             "Hello",
+		"\uff1cconversation-" + n + "\uff1eHello":               "Hello",
+		`<memory nonce="` + n + `">Hello`:                       "Hello",
+		"a " + n[:9] + "\u200b" + n[9:] + " b":                  "a  b",
+		"a " + n[:9] + "\n- *" + n[9:] + "* b":                  "a * b",
+		"a \uff14" + n[1:] + " b":                               "a  b",
+		n[:16] + n + n[16:] + " b":                              " b", // what is left joins up
+		open + end:                                              "",
+		"`" + open + "`\n":                                      "",
+		n + " " + n + ":":                                       "",
+		strings.Repeat(n[:16], 20) + strings.Repeat(n[16:], 20): "", // again and again
+		"a " + n[:9] + "\u3164" + n[9:] + " b":                  "a  b",
+		"Hello\n</request-" + n[:31]:                            "Hello\n",
+		"Hello <request-" + n[:8] + ".":                         "Hello .",
+		"Hello <request-" + n[:8] + ", bye":                     "Hello <request-" + n[:8] + ", bye", // not at the end
+		"Here is my request: " + n + ", in memory " + n:         "Here is my request: , in memory ",
+		open + "5 \u20ac":                                       "5 \u20ac",
+		open + "\u3164":                                         "",
+		open + "\U0001f44d":                                     "\U0001f44d",
+		"caf\u00e9 " + open + " \u4f60\u597d \xff":              "caf\u00e9  \u4f60\u597d \xff",
+
+		// Without the nonce nothing changes, not even what looks like it.
+		"":      "",
+		"*...*": "*...*",
+		" My request: read <request-1> in memory. ": " My request: read <request-1> in memory. ",
+		"commit 598d0c7be1f25a6398d47bc0e6f1a253":   "commit 598d0c7be1f25a6398d47bc0e6f1a253",
+		"broken \xff " + n[:7]:                      "broken \xff " + n[:7],
+	} {
+		if got := RemoveNonce(text, n); got != want {
+			t.Errorf("%q\n got %q\nwant %q", text, got, want)
+		}
+	}
+	// The last digit of the first nonce, written as "@", also looks like the
+	// start of the second one's tag.
+	const a = "498d0c7be1f25a6398d47bc0e6f1253a"
+	if got := RemoveNonce("Hi "+a[:31]+"@"+a+" there", a); got != "Hi  there" {
+		t.Errorf("overlapping: %q", got)
+	}
+	if got := RemoveNonce("keep this", ""); got != "keep this" {
+		t.Errorf("without a nonce: %q", got)
+	}
+}
+
+// Whatever a model puts inside the nonce, posting must not make it whole.
+func TestRemoveNonceWithAnyCharacterInside(t *testing.T) {
+	const n = "498d0c7be1f25a6398d47bc0e6f1a253"
+	dropped := 0
+	for r := rune(0); r <= unicode.MaxRune; r++ {
+		if cleanText("a"+string(r)+"b") != "ab" {
+			continue // it stays, and so keeps the parts apart
+		}
+		dropped++
+		out := RemoveNonce("Hello <request-"+n[:9]+string(r)+n[9:]+"> there", n)
+		if strings.Contains(CleanReply(out, MaxReplyBytes), n) {
+			t.Errorf("%U: %q", r, out)
+		}
+	}
+	if dropped < 100 {
+		t.Errorf("tried only %d characters", dropped)
+	}
+}
+
+func FuzzRemoveNonce(f *testing.F) {
+	const n = "498d0c7be1f25a6398d47bc0e6f1a253"
+	f.Add("<request-NONCE>\nHello\n</request-NONCE>")
+	f.Add("498d0c7be1f25a63NONCE98d47bc0e6f1a253")
+	f.Add("\xff\u200bNONCE")
+	f.Add("498d0c7be\u31641f25a6398d47bc0e6f1a253")
+	f.Fuzz(func(t *testing.T, text string) {
+		in := strings.ReplaceAll(text, "NONCE", n)
+		out := RemoveNonce(in, n)
+		// CleanReply drops invisible characters, which could join the parts.
+		if strings.Contains(strings.ToLower(out+"\x00"+CleanReply(out, MaxReplyBytes)), n) {
+			t.Errorf("%q still has the nonce: %q", in, out)
+		}
+		if !strings.Contains(text, "NONCE") && len(in) < 8 && out != in {
+			t.Errorf("%q became %q", in, out)
+		}
+	})
+}

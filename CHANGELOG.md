@@ -2,6 +2,10 @@
 
 Versions follow [semantic versioning](https://semver.org). Before 1.0, a minor version may break the API, and this file then says how to migrate. [Compatibility](docs/COMPATIBILITY.md) lists what each version was tested with.
 
+## Unreleased
+
+- A reply no longer contains the random tag of its prompt. If you build prompts yourself, use the new `core.RemoveNonce` (#36).
+
 ## 0.1.0 (2026-12-23)
 
 The first version: a Go library for AI agents that take part in Conch, and a complete example of one.

@@ -125,7 +125,7 @@ type PromptInput struct {
 	// digits: 16 bytes from crypto/rand, read anew for every request and never
 	// logged. This package does no I/O, so it can't make one. Build refuses the
 	// wrong form and obvious placeholders, but can't tell whether a nonce was
-	// random or is being used again.
+	// random or is being used again. Give the answer to RemoveNonce.
 	Nonce string `json:"-"`
 	// Asker is the trigger's author, as the channel's current member list
 	// describes them. If they aren't in it, set only the ID.
