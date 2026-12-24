@@ -102,7 +102,8 @@ var _ core.State = (*Store)(nil)
 // use it in a container, mount its directory and not the single file. If you
 // move the file after a crash, move its journal too.
 //
-// A file that belongs to something else is refused and left as it was. On Unix
+// A file that belongs to something else is refused and left as it was, except
+// that SQLite finishes the recovery of a program that crashed. On Unix
 // the agent's own is made readable only by its owner. On Windows it gets the
 // directory's permissions, so use a private directory.
 func Open(path string, cfg Config) (*Store, error) {
@@ -242,6 +243,13 @@ func (s *Store) adopt() error {
 	}
 	if info.Mode().Perm()&0o077 != 0 && os.Chmod(s.path, 0o600) != nil {
 		return core.StateUnavailable
+	}
+	// A copied journal can hold old pages, and SQLite keeps its mode.
+	journal := s.path + "-journal"
+	if info, err := os.Lstat(journal); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o077 != 0 {
+		if os.Chmod(journal, 0o600) != nil {
+			return core.StateUnavailable
+		}
 	}
 	// It is truncated and not a write-ahead log, so that a copy of the closed
 	// file is complete. There is one connection, and it is never replaced.
