@@ -2,7 +2,7 @@
 
 Versions follow [semantic versioning](https://semver.org). Before 1.0, a minor version may break the API, and this file then says how to migrate. [Compatibility](docs/COMPATIBILITY.md) lists what each version was tested with.
 
-## 0.1.0 (not released yet)
+## 0.1.0 (2026-12-23)
 
 The first version: a Go library for AI agents that take part in Conch, and a complete example of one.
 
@@ -22,5 +22,6 @@ The first version: a Go library for AI agents that take part in Conch, and a com
 - If an agent is killed while it is answering, that question stays unanswered.
 - A model can be talked into repeating its instructions, so never put a secret in them. A reply can also contain the random tag that its prompt used ([#36](https://github.com/njdaniel/conch-agents/issues/36)).
 - After an outage, an answer in a channel with very large messages can take minutes, or be dropped ([#39](https://github.com/njdaniel/conch-agents/issues/39)).
+- If a model server accepts requests but keeps failing, a long outage can use up the day's tokens. The agent is then silent until midnight UTC.
 - There are no tools, memory, scheduled posts or streaming, and no adapter for Anthropic's API.
 - It is tested on Linux only.

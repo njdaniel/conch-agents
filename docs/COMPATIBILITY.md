@@ -15,7 +15,7 @@ Only combinations that were tested are listed.
 
 | Conch Agents | Conch | Go | System |
 |---|---|---|---|
-| 0.1.0 (not released yet) | [`90e9dde`](https://github.com/njdaniel/conch/tree/90e9dde220b517eb9ecb58e323320be0ae1c2399) (alpha.33) | 1.26 and 1.27 | Linux on amd64 |
+| 0.1.0 (2026-12-23) | [`90e9dde`](https://github.com/njdaniel/conch/tree/90e9dde220b517eb9ecb58e323320be0ae1c2399) (alpha.33) | 1.26 and 1.27 | Linux on amd64 |
 
 A daily job also tests `master` against Conch's `main`. That gives early warning of a change, and isn't a promise of support.
 
