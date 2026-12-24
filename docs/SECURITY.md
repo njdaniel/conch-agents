@@ -175,7 +175,7 @@ Framework controls that apply to Milestone 1. Rows with no Milestone 1 test say 
 
 | Threat | Control | Tests |
 |---|---|---|
-| T1 | Nonce envelope, tag removal, fixed rules | `core`: `TestInjectionCorpus`, `TestPromptLayout`, `TestRemoveTags`, `TestLookalikesHaveOneMeaning`, `TestSafetyRulesCantBeRemoved`, `TestNewPromptRefuses`, `FuzzBuild`, `FuzzRemoveTags`, `TestRemoveNonce`, `FuzzRemoveNonce`; `runner`: `TestPromptNonceIsNew`, `TestReplyHasNoPromptTag` |
+| T1 | Nonce envelope, tag removal, fixed rules | `core`: `TestInjectionCorpus`, `TestPromptLayout`, `TestRemoveTags`, `TestLookalikesHaveOneMeaning`, `TestSafetyRulesCantBeRemoved`, `TestNewPromptRefuses`, `FuzzBuild`, `FuzzRemoveTags`, `TestRemoveNonce`, `TestRemoveNonceWithAnyCharacterInside`, `FuzzRemoveNonce`; `runner`: `TestPromptNonceIsNew`, `TestReplyHasNoPromptTag` |
 | T1 | Output can't mention people, and is cleaned and capped | `core`: `TestCleanReply`, `TestCleanReplyAgainstConchMentions`, `TestCleanTextDropsInvisible`, `TestCutReplySaysSo`, `FuzzCleanReply`; `runner`: `TestAnswersOnceInTheThread`, `TestAnswerAtTheLengthLimitSaysSo` |
 | T2 | One invocation stays in one scope | `core`: `TestScopesNeverMix`, `TestScopeKey`; `state/sqlite`: `TestScopesOfOthersAreRefused`; `runner`: `TestPromptHoldsOnlyWhatTheAskerCanSee`; `state/statetest`: `Run`; `transport/memory`: `TestTwoCommunitiesReuseIDs` |
 | T2 | History bound, guests, people who left | `core`: `TestCanSee`, `TestHistoryBound`, `TestBoundContext`; `runner`: `TestPromptHoldsOnlyWhatTheAskerCanSee`, `TestPromptForSomebodyWhoLeft`, `TestAgentGetsBoundedContext` |
