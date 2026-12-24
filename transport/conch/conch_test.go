@@ -846,6 +846,25 @@ func TestSlowPagesShrink(t *testing.T) {
 	}
 }
 
+func TestSizesAreSeparate(t *testing.T) {
+	_, c, scope := newStub(t)
+	c.growAfter = 0
+	slow, other := pages{scope.ChannelID, true}, pages{scope.ChannelID + 1, true}
+	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+	_, err := c.Recent(ctx, scope, 100)
+	wantKind(t, err, core.TransportTimeout)
+	if a, b, polls := c.pageSize(slow), c.pageSize(other), c.pageSize(pages{channelID: scope.ChannelID}); a != 10 || b != 100 || polls != 100 {
+		t.Errorf("sizes %d, %d in another channel and %d for polls", a, b, polls)
+	}
+	// Growing is due now, but a call for one message doesn't do it.
+	c.learn(t.Context(), slow, 10, nil)
+	_, _ = c.Recent(ctx, scope, 1)
+	if s := c.sizes[slow]; s.most != 10 {
+		t.Errorf("a call for one message made the size %d", s.most)
+	}
+}
+
 // The runner polls for new messages while it waits to read the newest again. What
 // those polls find, mostly nothing, must not bring back a page that was too slow.
 func TestPollsKeepTheSizeOfRecent(t *testing.T) {

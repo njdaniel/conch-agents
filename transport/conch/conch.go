@@ -313,8 +313,11 @@ func (c *Client) Recent(ctx context.Context, s core.Scope, limit int) ([]core.Ev
 		return nil, fail(core.TransportRejected)
 	}
 	var es []core.Event
+	// A call for one message has no use for a size, and must not change it.
 	newest, one := pages{s.ChannelID, true}, limit == 1
-	limit = min(limit, c.pageSize(newest))
+	if !one {
+		limit = min(limit, c.pageSize(newest))
+	}
 	err := c.inChannel(ctx, s, func(name string) error {
 		w, err := c.messages(ctx, name, limit, url.Values{"order": {"desc"}})
 		if err != nil {
@@ -331,7 +334,7 @@ func (c *Client) Recent(ctx context.Context, s core.Scope, limit int) ([]core.Ev
 		}
 		return nil
 	})
-	if !one { // whoever wants only one message learns nothing about pages
+	if !one {
 		c.learn(ctx, newest, limit, err)
 	}
 	if err != nil {
