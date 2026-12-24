@@ -1,6 +1,6 @@
 # Security and threat model
 
-**Status: accepted on 2026-12-22.** The framework controls for Milestone 1 are built, and [section 9](#9-tests-for-each-control) names their tests. They have run only against a fake Conch: the real transport is Milestone 2, and nothing is released. Conch's controls exist today unless marked *planned*.
+**Status: accepted on 2026-12-22.** The framework controls for Milestone 1 are built, and [section 9](#9-tests-for-each-control) names their tests. The transport and the reference agent are also tested against a real, disposable Conch. Nothing is released. Conch's controls exist today unless marked *planned*.
 
 Conch's own model for profiled bots is in its [chatbot threat model](https://github.com/njdaniel/conch/blob/90e9dde220b517eb9ecb58e323320be0ae1c2399/docs/design/server-chatbots-threat-model.md). This page covers ordinary agents, which is what Conch Agents uses first.
 
@@ -46,6 +46,8 @@ Until Conch offers a narrower path:
 - give `messages.post` a rate limit in the manifest, because [limits are optional](https://github.com/njdaniel/conch/blob/90e9dde220b517eb9ecb58e323320be0ae1c2399/docs/design/webhook-adapter.md) and a missing one means unlimited;
 - use a local model by default;
 - say in the channel topic that an AI agent reads the channel, and which model it uses.
+
+[Setting up the reference agent](REFERENCE_AGENT.md) does all of this step by step.
 
 ## 5. Threats
 
@@ -168,6 +170,8 @@ Report vulnerabilities through [GitHub private vulnerability reporting](https://
 ## 9. Tests for each control
 
 Framework controls that apply to Milestone 1. Rows with no Milestone 1 test say why.
+
+`TestLive` in `examples/reference` also runs a whole agent, as its own process, against a real Conch. It covers T1 to T3 and T6 to T9 where the server matters: at most one answer across restarts, and a kill while the model is busy; no answer in a channel that it wasn't given, to a whisper, on a net or to another agent; each permission of the manifest taken away; Conch's rate limit; a revoked credential, a person's and another agent's; no text or token in the log or the state; and the setup guide's commands, word for word.
 
 | Threat | Control | Tests |
 |---|---|---|

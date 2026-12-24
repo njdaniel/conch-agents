@@ -33,6 +33,7 @@ conch:
 test-conch: conch
 	CONCH_SRC=$(CURDIR)/.conch CONCH_SRC_REQUIRED=1 go test -race ./...
 
-# The same client against a real, disposable Conch built from that checkout.
+# The client and the reference agent against a real, disposable Conch built from
+# that checkout.
 test-live: conch
-	CONCH_SRC=$(CURDIR)/.conch CONCH_LIVE=1 go test -race -count=1 -timeout 5m ./livetest
+	CONCH_SRC=$(CURDIR)/.conch CONCH_LIVE=1 go test -race -count=1 -timeout 5m ./livetest ./examples/reference

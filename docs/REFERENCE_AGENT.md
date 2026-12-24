@@ -1,0 +1,147 @@
+# Setting up the reference agent
+
+The reference agent is a small, complete agent for a real Conch server: [examples/reference/main.go](../examples/reference/main.go). It answers people who mention it, once each, in a thread. Use it to try the library, or copy it as the start of your own agent. If all you want is a chatbot with a persona, Conch plans its own (`conch-bots`).
+
+> **The agent can read everything said to a whole channel it is in**, whether or not anybody mentions it. The program ignores what isn't for it, but the computer it runs on, and anyone who steals its credential, can see it all. Only add it to channels where everybody accepts that.
+
+You need an operator's sign-in for Conch, and Go to build the program. Every command below runs against a real Conch in this repository's tests.
+
+## 1. Build it
+
+```sh
+go build -o conch-reference ./examples/reference
+```
+
+## 2. Give it a channel and a credential
+
+Run this where the `conch` command is, with `CONCH_SERVER` set to your server's address and `CONCH_TOKEN` to an operator's token. It creates files, so use a directory of your own.
+
+<!-- tested: setup -->
+```sh
+umask 077 # the credential must be readable only by you
+
+# A private channel just for the agent. The one who creates it is a member.
+channel=$(conch admin channel create lab | sed -n 's/.*(id \([0-9]*\))$/\1/p')
+conch admin channel settings --private lab
+
+# Tell people before the agent arrives. Name the model that you will use.
+conch channels topic lab "An AI agent, @helper, reads everything here. Model: llama3.1:8b, on our own server. Send '@helper model' to check."
+
+# The agent, and exactly what it may do.
+agent=$(conch admin principal create --kind agent helper | sed -n 's/.*(id \([0-9]*\))$/\1/p')
+conch admin manifest put "$agent" <<EOF
+{
+  "display_name": "helper",
+  "tier": "C",
+  "capabilities": ["messages.read", "messages.post"],
+  "channels": [{"channel_id": $channel, "permissions": ["read", "post"]}],
+  "rate_limits": [{"capability": "messages.post", "max": 20, "window_seconds": 60}]
+}
+EOF
+conch admin member add lab "$agent"
+
+# Its own credential, never a person's.
+conch admin credential issue --label "reference agent" "$agent" > token
+```
+
+Then add the people who should talk to it, with `conch admin member add lab <their id>`.
+
+- **The manifest is the real limit.** Conch enforces it even if the agent's computer is taken over. Leave any of its four permissions out and the agent can't work; add nothing to it.
+- **Keep the rate limit.** In Conch, a missing one means unlimited. This one allows 20 messages a minute, which is also the program's own limit.
+- **A dedicated channel** keeps other conversations away from the agent. To use it in a second channel, add that channel to the manifest, make the agent a member and repeat `-channel`.
+
+## 3. Run it
+
+Try it first without a model. It then answers every question with the same sentence:
+
+```sh
+./conch-reference -server https://conch.example -channel lab -token-file token -state state.db
+```
+
+When the log says `ready`, send `@helper hello` in the channel. Only messages posted after its first start are answered.
+
+Then stop it with Ctrl-C and use a model on your own computer, through [Ollama](https://ollama.com):
+
+```sh
+./conch-reference -server https://conch.example -channel lab -token-file token -state state.db \
+    -ollama http://localhost:11434 -model llama3.1:8b
+```
+
+| Setting | Meaning |
+|---|---|
+| `-server` | Conch's address. Plain `http` works only for this computer and private addresses |
+| `-channel` | A channel to answer in. Can be repeated |
+| `-token-file` | The credential from step 2. It is refused if other users can read it |
+| `-state` | Which messages were answered. **Keep this file**: without it, the agent doesn't know what it missed |
+| `-persona` | Who the agent is. People can get a model to repeat this, so never put a secret in it |
+| `-daily-tokens` | The most model tokens to use in a day, 200,000 by default |
+| `-timeout`, `-poll` | How long an answer may take, and how often to look for messages |
+
+The program accepts only models on this computer or a private address. A hosted model would send people's messages to another company, so it needs a deliberate opt-in in your own program: see [Security, section 6](SECURITY.md#6-hosted-models-and-consent).
+
+## What it does and doesn't answer
+
+- It answers a person's mention, and replies in a thread that began with one.
+- It ignores whispers, nets, other agents and messages older than ten minutes.
+- It answers at most once. If it is stopped or cut off while answering, that question can stay unanswered, so ask again.
+- `@helper model` says which model answers and where. `@helper stop` ends your earlier requests.
+- Its log and its state hold ids and codes, never what people wrote.
+
+## 4. Keep it running
+
+It ends with status 1 if trying again may help, such as when Conch can't be reached at the start, and with 2 if you have to change something, such as after its credential was revoked. Once it runs, it waits by itself while Conch is away. With systemd, as a user of its own:
+
+```ini
+[Unit]
+Description=Conch reference agent
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+User=conch-reference
+StateDirectory=conch-reference
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/conch-reference
+ExecStart=/usr/local/bin/conch-reference -server https://conch.example -channel lab -token-file token -state state.db
+Restart=on-failure
+RestartSec=30
+RestartPreventExitStatus=2
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Put `token` in `/var/lib/conch-reference`, owned by that user and with mode 0600. Run only one copy: a second one with the same state file is refused, but one with its own state would answer everything twice.
+
+## 5. Stop it
+
+**For now:** stop the program with Ctrl-C or `systemctl stop`. Conch and its people carry on without it. If it starts again within ten minutes, it answers what it missed.
+
+**At once, whatever its computer does:** disable the agent in Conch. All its credentials stop working, and the program ends by itself within seconds. After `enable` it needs a new one: the old ones stay refused.
+
+<!-- tested: disable -->
+```sh
+conch admin principal disable "$agent"
+```
+
+**To replace a credential,** for example because it may have leaked: list them, revoke the old one by its id, issue a new one and start the program again.
+
+<!-- tested: replace -->
+```sh
+umask 077 # as in step 2, or the program refuses the file
+conch admin credential list "$agent" # the id comes first
+conch admin credential revoke "$old"
+conch admin credential issue --label "reference agent" "$agent" > token.new
+mv token.new token
+```
+
+**For good:** disable the agent, take it out of the channel with `conch admin member remove lab "$agent"`, delete `token` and the state file, and change the channel's topic.
+
+## What it costs
+
+About 20 MiB of memory, and typically less than a tenth of a second for each answer besides the model and the wait for the next poll. [How that was measured](benchmarks/reference-agent.md).
