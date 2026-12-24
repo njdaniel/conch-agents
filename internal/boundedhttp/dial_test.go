@@ -74,7 +74,7 @@ func TestStalledHandshakeEndsWithTheCall(t *testing.T) {
 	c := client(t, Options{Timeout: 50 * time.Millisecond})
 	for range 10 {
 		_, err := get(c, "https://"+address)
-		wantErr(t, err, Timeout)
+		wantErr(t, err, NotConnected)
 	}
 
 	// Cancelling must work as well as the deadline.
@@ -103,7 +103,7 @@ func TestHungLookupEndsWithTheCall(t *testing.T) {
 	})
 	for range 5 {
 		_, err := get(c, "http://name.test")
-		wantErr(t, err, Timeout)
+		wantErr(t, err, NotConnected)
 	}
 	// Calls that overlap must not share a lookup, which would outlive them all.
 	var calls sync.WaitGroup
@@ -111,7 +111,7 @@ func TestHungLookupEndsWithTheCall(t *testing.T) {
 		calls.Go(func() {
 			time.Sleep(time.Duration(i) * 5 * time.Millisecond)
 			_, err := get(c, []string{"http://name.test", "https://name.test"}[i%2])
-			wantErr(t, err, Timeout)
+			wantErr(t, err, NotConnected)
 		})
 	}
 	calls.Wait()

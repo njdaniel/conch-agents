@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -142,8 +143,141 @@ func TestFailedCallStaysCharged(t *testing.T) {
 		if _, err := m.Chat(context.Background(), ask); !errors.Is(err, core.ProviderUnavailable) {
 			t.Fatal(err)
 		}
-		if _, err := m.Chat(context.Background(), ask); !errors.Is(err, core.ProviderRateLimited) {
-			t.Errorf("a second call: %v", err)
+		time.Sleep(time.Minute) // until the provider may be asked again
+		if _, err := m.Chat(context.Background(), ask); !errors.Is(err, core.ProviderRateLimited) || len(p.Requests()) != 1 {
+			t.Errorf("a second call: %v, %d requests", err, len(p.Requests()))
+		}
+	})
+}
+
+// A call that never reached the provider cost nothing, however often it fails.
+func TestUnsentCallIsNotCharged(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		unsent := mock.Step{Err: &core.ProviderError{Kind: core.ProviderUnavailable, NotSent: true}}
+		p := mock.New(unsent, unsent, unsent, mock.Step{Text: "pong"})
+		m := budgeted(t, p, state.NewMemoryBudget(), 1)
+		for range 3 {
+			if _, err := m.Chat(context.Background(), ask); !errors.Is(err, core.ProviderUnavailable) {
+				t.Fatal(err)
+			}
+			time.Sleep(time.Minute)
+		}
+		if _, err := m.Chat(context.Background(), ask); err != nil {
+			t.Errorf("after the outage: %v", err)
+		}
+	})
+}
+
+// During an outage only few calls may be tried, because each can be charged.
+func TestOutageIsNotTriedByEveryQuestion(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		down := mock.Step{Err: &core.ProviderError{Kind: core.ProviderUnavailable}}
+		p := mock.New(down, down, down, down, mock.Step{Text: "pong"}, down, mock.Step{Text: "pong"})
+		m := budgeted(t, p, state.NewMemoryBudget(), 100)
+		var at []time.Duration
+		start := time.Now()
+		for time.Since(start) < 18*time.Second {
+			before := len(p.Requests())
+			_, _ = m.Chat(context.Background(), ask)
+			if len(p.Requests()) > before {
+				at = append(at, time.Since(start))
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		// Pauses of 1, 2, 4 and 8 seconds, of which it waits for the short
+		// ones. The answer ends them, so the next is of 1 second again.
+		for i := range at {
+			at[i] = at[i].Round(time.Second)
+		}
+		at = slices.Compact(at)
+		want := []time.Duration{0, 1, 3, 7, 15, 16, 17, 18}
+		for i := range want {
+			want[i] *= time.Second
+		}
+		if !slices.Equal(at, want) {
+			t.Errorf("called after %v, want %v", at, want)
+		}
+	})
+}
+
+// One person's slow questions must not add up to a long pause for the others.
+func TestTimeoutsPauseOnlyBriefly(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		slow := mock.Step{Err: &core.ProviderError{Kind: core.ProviderTimeout}}
+		down := mock.Step{Err: &core.ProviderError{Kind: core.ProviderUnavailable}}
+		p := mock.New(slow, slow, slow, slow, slow, slow, down, mock.Step{Text: "pong"})
+		m := budgeted(t, p, state.NewMemoryBudget(), 100)
+		for i := range 8 {
+			start := time.Now()
+			_, err := m.Chat(context.Background(), ask)
+			if waited := time.Since(start); (i > 0 && waited <= 0) || waited > 2*time.Second || (i == 7) != (err == nil) {
+				t.Errorf("call %d waited %v: %v", i, waited, err)
+			}
+		}
+	})
+}
+
+// People can cause these by what they write, so they must not hold up others.
+func TestContentCannotCauseAPause(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := mock.New(mock.Step{Err: &core.ProviderError{Kind: core.ProviderBadResponse}},
+			mock.Step{Err: &core.ProviderError{Kind: core.ProviderRefused}}, mock.Step{Text: "pong"})
+		m := budgeted(t, p, state.NewMemoryBudget(), 100)
+		start := time.Now()
+		_, _ = m.Chat(context.Background(), ask)
+		_, _ = m.Chat(context.Background(), ask)
+		if _, err := m.Chat(context.Background(), ask); err != nil || time.Since(start) > 0 {
+			t.Errorf("%v after %v", err, time.Since(start))
+		}
+	})
+}
+
+func TestCallsTogetherCountAsOneFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		down := mock.Step{Delay: time.Second, Err: &core.ProviderError{Kind: core.ProviderUnavailable}}
+		p := mock.New(down, down, down, down, mock.Step{Text: "pong"})
+		m := budgeted(t, p, state.NewMemoryBudget(), 100)
+		var calls sync.WaitGroup
+		for range 4 {
+			calls.Go(func() { _, _ = m.Chat(context.Background(), ask) })
+		}
+		calls.Wait()
+		start := time.Now()
+		if _, err := m.Chat(context.Background(), ask); err != nil || time.Since(start) > 2*time.Second {
+			t.Errorf("%v after %v", err, time.Since(start))
+		}
+	})
+}
+
+func TestStopWhileWaitingForTheProvider(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := mock.New(mock.Step{Err: &core.ProviderError{Kind: core.ProviderRateLimited, RetryAfter: 4 * time.Second}}, mock.Step{Text: "pong"})
+		m := budgeted(t, p, state.NewMemoryBudget(), 2)
+		_, _ = m.Chat(context.Background(), ask)
+		ctx, cancel := context.WithCancel(context.Background())
+		time.AfterFunc(time.Second, cancel)
+		start := time.Now()
+		if _, err := m.Chat(ctx, ask); err == nil || time.Since(start) != time.Second {
+			t.Errorf("%v after %v", err, time.Since(start))
+		}
+		// It took nothing from the budget, which has room for one more.
+		if _, err := m.Chat(context.Background(), ask); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+// Somebody who stops their own request must not silence the agent for others.
+func TestStoppedCallIsNotAnOutage(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := mock.New(mock.Step{Delay: time.Hour}, mock.Step{Text: "pong"})
+		m := budgeted(t, p, state.NewMemoryBudget(), 100)
+		ctx, cancel := context.WithCancel(context.Background())
+		time.AfterFunc(time.Second, cancel)
+		_, _ = m.Chat(ctx, ask)
+		next := time.Now()
+		if _, err := m.Chat(context.Background(), ask); err != nil || time.Since(next) > 0 {
+			t.Errorf("the next call ended after %v with %v", time.Since(next), err)
 		}
 	})
 }
@@ -200,21 +334,23 @@ func (brokenBudget) Reserve(int64, int64, int64) (bool, error) { return true, co
 func (brokenBudget) Settle(int64, int64, int64) error          { return core.StateUnavailable }
 
 func TestProviderIsLeftAloneWhenItAsks(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		p := mock.New(mock.Step{Err: &core.ProviderError{Kind: core.ProviderRateLimited, RetryAfter: 30 * time.Second}}, mock.Step{Text: "pong"})
-		m := budgeted(t, p, state.NewMemoryBudget(), 100)
-		_, _ = m.Chat(context.Background(), ask)
-		time.Sleep(20 * time.Second)
-		_, err := m.Chat(context.Background(), ask)
-		wantLimited(t, err, 10*time.Second)
-		if n := len(p.Requests()); n != 1 {
-			t.Errorf("%d calls", n)
-		}
-		time.Sleep(10 * time.Second)
-		if _, err := m.Chat(context.Background(), ask); err != nil {
-			t.Error(err)
-		}
-	})
+	for _, kind := range []core.ProviderErrorKind{core.ProviderRateLimited, core.ProviderUnavailable} {
+		synctest.Test(t, func(t *testing.T) {
+			p := mock.New(mock.Step{Err: &core.ProviderError{Kind: kind, RetryAfter: 30 * time.Second}}, mock.Step{Text: "pong"})
+			m := budgeted(t, p, state.NewMemoryBudget(), 100)
+			_, _ = m.Chat(context.Background(), ask)
+			time.Sleep(20 * time.Second)
+			_, err := m.Chat(context.Background(), ask)
+			wantLimited(t, err, 10*time.Second)
+			if n := len(p.Requests()); n != 1 {
+				t.Errorf("%v: %d calls", kind, n)
+			}
+			time.Sleep(10 * time.Second)
+			if _, err := m.Chat(context.Background(), ask); err != nil {
+				t.Errorf("%v: %v", kind, err)
+			}
+		})
+	}
 }
 
 // The agent dies during a model call. After a restart that call still counts.

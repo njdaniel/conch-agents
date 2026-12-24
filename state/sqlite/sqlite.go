@@ -102,7 +102,9 @@ var _ core.State = (*Store)(nil)
 // use it in a container, mount its directory and not the single file. If you
 // move the file after a crash, move its journal too.
 //
-// On Unix the file is made readable only by its owner. On Windows it gets the
+// A file that belongs to something else is refused and left as it was, except
+// that SQLite finishes the recovery of a program that crashed. On Unix
+// the agent's own is made readable only by its owner. On Windows it gets the
 // directory's permissions, so use a private directory.
 func Open(path string, cfg Config) (*Store, error) {
 	if err := cfg.validate(); err != nil {
@@ -119,7 +121,7 @@ func Open(path string, cfg Config) (*Store, error) {
 	if err != nil {
 		return nil, core.StateUnavailable
 	}
-	info, err := private(path)
+	info, err := ensure(path)
 	if err != nil {
 		return nil, err
 	}
@@ -206,10 +208,9 @@ func (s *Store) Close() error {
 // to close, which would drop the lock.
 var creating sync.Mutex
 
-// private makes sure that the file exists and only its owner can read it. It
-// never opens an existing file, because closing it would drop the lock of
-// another Store in this process.
-func private(path string) (os.FileInfo, error) {
+// ensure makes sure that the file exists. It never opens an existing file,
+// because closing it would drop the lock of another Store in this process.
+func ensure(path string) (os.FileInfo, error) {
 	creating.Lock()
 	defer creating.Unlock()
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
@@ -226,14 +227,43 @@ func private(path string) (os.FileInfo, error) {
 	if err != nil || !info.Mode().IsRegular() || !oneName(info) {
 		return nil, core.StateUnavailable
 	}
-	if info.Mode().Perm()&0o077 != 0 && os.Chmod(path, 0o600) != nil {
-		return nil, core.StateUnavailable
-	}
 	return info, nil
 }
 
-// dsn applies the settings to every connection. The journal is truncated and
-// not a write-ahead log, so that a copy of the closed file is complete.
+// adopt makes the file private and gives it its journal, once it is known to be
+// ours: both would change another program's file for good. After New it does
+// nothing.
+func (s *Store) adopt() error {
+	if s.path == "" {
+		return nil
+	}
+	info, err := os.Stat(s.path)
+	if err != nil || !os.SameFile(info, s.file) {
+		return core.StateMismatch
+	}
+	if info.Mode().Perm()&0o077 != 0 && os.Chmod(s.path, 0o600) != nil {
+		return core.StateUnavailable
+	}
+	// A copied journal can hold old pages, and SQLite keeps its mode.
+	journal := s.path + "-journal"
+	if info, err := os.Lstat(journal); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o077 != 0 {
+		if os.Chmod(journal, 0o600) != nil {
+			return core.StateUnavailable
+		}
+	}
+	// It is truncated and not a write-ahead log, so that a copy of the closed
+	// file is complete. There is one connection, and it is never replaced.
+	var mode string
+	if err := s.db.QueryRow(`PRAGMA journal_mode = TRUNCATE`).Scan(&mode); err != nil {
+		return s.reduce(err)
+	}
+	if mode != "truncate" {
+		return core.StateUnavailable
+	}
+	return nil
+}
+
+// dsn applies the settings that leave no trace in the file. See adopt.
 func dsn(path string) string {
 	path = filepath.ToSlash(path)
 	if !strings.HasPrefix(path, "/") {
@@ -242,7 +272,6 @@ func dsn(path string) string {
 	q := url.Values{"_pragma": {
 		"busy_timeout(0)",
 		"locking_mode(EXCLUSIVE)",
-		"journal_mode(TRUNCATE)",
 		"synchronous(EXTRA)",
 		"fullfsync(1)", // macOS
 	}}

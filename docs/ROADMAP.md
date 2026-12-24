@@ -106,7 +106,7 @@ M1 and M2 are filed as sub-issues of [#1](https://github.com/njdaniel/conch-agen
 | Issue | Files | Done when | Blocked by |
 |---|---|---|---|
 | **B1** Conch REST transport | `transport/conch/` | Parses Conch's fixtures; calls only the listed routes; accepts a path prefix | A5, A6 |
-| **B2** Disposable `conchd` harness | `livetest/` | Builds a pinned Conch, provisions a minimal agent, cleans up | A1 |
+| **B2** Disposable `conchd` harness | `internal/livetest/` | Builds a pinned Conch, provisions a minimal agent, cleans up | A1 |
 | **B3** Reference agent and end-to-end tests | `examples/reference/`, setup guide | Every M2 acceptance item is automated | A8, A9, B1, B2 |
 | **B4** Security review and release 0.1.0 | Changelog, compatibility table | Findings resolved; tag created with owner approval | B3 |
 | **B5** Presence and cancel (optional) | `transport/conch/runs.go` | A cancel in Conch stops the call; works without these grants too | B3 |

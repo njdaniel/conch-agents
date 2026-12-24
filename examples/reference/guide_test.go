@@ -13,7 +13,7 @@ import (
 	"testing"
 
 	"github.com/njdaniel/conch-agents/core"
-	"github.com/njdaniel/conch-agents/livetest"
+	"github.com/njdaniel/conch-agents/internal/livetest"
 )
 
 // guideStep returns the commands after a "tested" mark in the setup guide.

@@ -35,6 +35,8 @@ type channel struct {
 	backTo     int64     // the newest message left when the history went back, or zero
 	ahead      int64     // how far stop commands were looked for while nothing could be taken in
 
+	noPostUntil time.Time // Conch refused a post. Only the worker uses it
+
 	mu    sync.Mutex
 	items []*item       // oldest first, from the first that isn't done
 	saved int64         // the stored cursor
@@ -467,8 +469,11 @@ func (c *channel) take(ctx context.Context, self core.Principal, e core.Event, s
 		}
 	}
 	why := ""
-	if c.waiting() >= c.r.c.Limits.Queue {
+	all, theirs := c.waiting(e.Author.ID)
+	if all >= c.r.c.Limits.Queue {
 		why = "queue_full"
+	} else if theirs >= max(1, c.r.c.Limits.Queue/4) {
+		why = "person_waiting" // leave room for others
 	} else if !c.r.allowTrigger(e.Author.ID) {
 		why = "person_limit"
 	}
@@ -542,17 +547,20 @@ func (c *channel) add(ctx context.Context, e core.Event, done, stopped bool) {
 	}
 }
 
-// waiting is how many messages are in the queue.
-func (c *channel) waiting() int {
+// waiting is how many messages are in the queue, and how many of them are from
+// one author.
+func (c *channel) waiting(author int64) (all, theirs int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	n := 0
 	for _, it := range c.items {
 		if !it.done && !it.started {
-			n++
+			all++
+			if it.event.Author.ID == author {
+				theirs++
+			}
 		}
 	}
-	return n
+	return all, theirs
 }
 
 // threadWaits reports whether an earlier message in e's thread isn't done yet.

@@ -22,7 +22,6 @@ import (
 
 	"github.com/njdaniel/conch-agents/core"
 	"github.com/njdaniel/conch-agents/provider"
-	"github.com/njdaniel/conch-agents/provider/mock"
 	"github.com/njdaniel/conch-agents/provider/ollama"
 	"github.com/njdaniel/conch-agents/runner"
 	"github.com/njdaniel/conch-agents/secret"
@@ -151,7 +150,9 @@ func run(ctx context.Context, args []string, logs io.Writer) (err error) {
 
 	// 3. Put the model inside its limits.
 	limits := core.DefaultLimits()
-	limits.HandleTimeout = s.timeout
+	// The model's own limit has to pass first. Only then is it known whether the
+	// call was connected at all, and one that wasn't costs no tokens.
+	limits.HandleTimeout = s.timeout + 10*time.Second
 	const outputTokens = 512
 	model, err := runner.NewModel(runner.ModelConfig{
 		Provider: chat, Budget: store,
@@ -193,13 +194,25 @@ func run(ctx context.Context, args []string, logs io.Writer) (err error) {
 	return nil
 }
 
+// script stands in for a model. provider/mock is for tests: it keeps every
+// request, which would never end here.
+type script struct{}
+
+func (script) Identity() core.ProviderIdentity {
+	return core.ProviderIdentity{Adapter: "script", Endpoint: "none", Model: "none", Hosting: core.HostingLocal}
+}
+
+func (script) Chat(context.Context, core.ChatRequest) (core.ChatResponse, error) {
+	return core.ChatResponse{
+		Text:  "I'm a scripted stand-in for a model, so this is all I can say.",
+		Stop:  core.StopEnd,
+		Usage: &core.Usage{InputTokens: 400, OutputTokens: 20},
+	}, nil
+}
+
 func chooseModel(s settings) (core.Provider, error) {
 	if s.ollama == "" {
-		return mock.New(mock.Step{
-			Text:  "I'm a scripted stand-in for a model, so this is all I can say.",
-			Stop:  core.StopEnd,
-			Usage: &core.Usage{InputTokens: 400, OutputTokens: 20},
-		}), nil
+		return script{}, nil
 	}
 	e, err := provider.NewEndpoint(s.ollama, core.HostingLocal, "") // no hosted models here
 	if err != nil {

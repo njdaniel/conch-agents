@@ -48,6 +48,26 @@ func Run(t *testing.T, open func(t *testing.T, channels []core.Scope) core.State
 			ok(t, s.SetCursor(a, 1))
 			wantClaim(t, s, a, 20, false)
 		}},
+		{"other servers and communities", func(t *testing.T, s core.State) {
+			// They may be refused, but never taken for the same channel.
+			wantClaim(t, s, a, 20, true)
+			ok(t, s.SetCursor(a, 20))
+			server, community := a, a
+			server.Instance = "https://other.example"
+			community.Community = "other"
+			for _, sc := range []core.Scope{server, community} {
+				if fresh, err := s.Claim(sc, 20, 0); err != nil {
+					refused(t, err)
+				} else if !fresh {
+					t.Errorf("a claim on %s, %s counts for %s, %s", a.Instance, a.Community, sc.Instance, sc.Community)
+				}
+				if _, set, err := s.Cursor(sc); err != nil {
+					refused(t, err)
+				} else if set {
+					t.Errorf("the cursor of %s, %s counts for %s, %s", a.Instance, a.Community, sc.Instance, sc.Community)
+				}
+			}
+		}},
 		{"concurrent claims have one winner", func(t *testing.T, s core.State) {
 			for id := int64(1); id <= 10; id++ {
 				var wg sync.WaitGroup

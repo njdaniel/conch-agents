@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/njdaniel/conch-agents/core"
+	"github.com/njdaniel/conch-agents/internal/boundedhttp"
 	"github.com/njdaniel/conch-agents/secret"
 )
 
@@ -190,7 +192,40 @@ func TestFailures(t *testing.T) {
 			if strings.Contains(out, "SENTINEL") {
 				t.Errorf("leaked: %s", out)
 			}
+			if pe.NotSent {
+				t.Error("the server got it, so it may have cost something")
+			}
 		})
+	}
+}
+
+func TestNotSent(t *testing.T) {
+	closed := httptest.NewServer(nil)
+	closed.Close() // nothing listens there now
+	// It accepts, but never answers the TLS handshake, so no request is sent.
+	silent, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = silent.Close() }()
+	for name, url := range map[string]string{
+		"refused":     closed.URL,
+		"never ready": "https://" + silent.Addr().String(),
+	} {
+		err := newClient(t, url, 500*time.Millisecond).PostJSON(context.Background(), "/chat", nil, 1, new(answer))
+		var pe *core.ProviderError
+		if !errors.As(err, &pe) || pe.Kind != core.ProviderUnavailable || !pe.NotSent {
+			t.Errorf("%s: got %#v", name, err)
+		}
+	}
+	for err, want := range map[boundedhttp.Error]bool{
+		boundedhttp.NotConnected: true, boundedhttp.UnknownHost: true, boundedhttp.Blocked: true,
+		boundedhttp.Unavailable: false, boundedhttp.Timeout: false, boundedhttp.Canceled: false,
+		boundedhttp.TooLarge: false, boundedhttp.BadResponse: false, boundedhttp.Redirected: false,
+	} {
+		if notSent(err) != want {
+			t.Errorf("%v: %v", err, !want)
+		}
 	}
 }
 

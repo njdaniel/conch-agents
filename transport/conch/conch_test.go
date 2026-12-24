@@ -205,6 +205,7 @@ func TestStrangeMessages(t *testing.T) {
 		"audience is text":      {message(5, `,"audience":"net"`), bad},
 		"net without id":        {message(5, `,"audience":{"kind":"net"}`), bad},
 		"net with people":       {message(5, `,"audience":{"kind":"net","net_id":1,"principal_ids":[3,4]}`), bad},
+		"whisper with a net":    {message(5, `,"audience":{"kind":"principals","principal_ids":[3,4],"net_id":1}`), bad},
 		"whisper without ids":   {message(5, `,"audience":{"kind":"principals"}`), bad},
 		"whisper to nobody":     {message(5, `,"audience":{"kind":"principals","principal_ids":[3]}`), bad},
 		"whisper, author apart": {message(5, `,"audience":{"kind":"principals","principal_ids":[4,9]}`), bad},
@@ -381,7 +382,7 @@ func TestRefusals(t *testing.T) {
 			if want := []string{`{"body":"answer","thread_root_id":5}`}; !slices.Equal(s.posts, want) {
 				t.Errorf("posted %q, want exactly %q", s.posts, want)
 			}
-			if te, ok := errors.AsType[*core.TransportError](err); ok && (te.RetryAfter == 7*time.Second) != (tt.status == 429) {
+			if te, ok := errors.AsType[*core.TransportError](err); ok && (te.RetryAfter == 7*time.Second) != (tt.status == 429 || tt.status >= 500) {
 				t.Errorf("retry after %v", te.RetryAfter)
 			}
 			s.status[messagesRoute], s.answers[messagesRoute] = tt.status, tt.body
@@ -624,6 +625,97 @@ func (echo) Handle(context.Context, core.Invocation) (core.Result, error) {
 	return core.Result{Reply: &core.Reply{Text: "answer"}}, nil
 }
 
+// runAgent runs an agent in the lab until ctx ends.
+func runAgent(ctx context.Context, t *testing.T, c *Client, st core.State, a core.Agent) <-chan error {
+	t.Helper()
+	conn, err := runner.Connect(ctx, c, "lab")
+	if err != nil {
+		t.Fatal(err)
+	}
+	quiet := slog.New(slog.DiscardHandler)
+	model, err := runner.NewModel(runner.ModelConfig{Provider: mock.New(), Budget: state.NewMemoryBudget(),
+		DailyTokens: 1 << 30, InputBytes: 32 << 10, OutputTokens: 100, Logger: quiet})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := runner.New(ctx, runner.Config{Connection: conn, State: st, Model: model, Agent: a,
+		Limits: core.DefaultLimits(), PollEvery: time.Second, Logger: quiet})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- r.Run(ctx) }()
+	return ended
+}
+
+type agentFunc func()
+
+func (f agentFunc) Handle(context.Context, core.Invocation) (core.Result, error) {
+	f()
+	return core.Result{Reply: &core.Reply{Text: "answer"}}, nil
+}
+
+// Reply reads before it posts, so a read limit can stop it after the claim. The
+// answer is then lost, and never posted later.
+func TestReadLimitAfterTheClaim(t *testing.T) {
+	s := memory.New("http://unused.example", "unused")
+	lab := s.AddChannel("lab")
+	ana, bot := s.AddPrincipal("ana", core.KindHuman), s.AddPrincipal("bot", core.KindAgent)
+	s.Join(lab, ana)
+	s.Join(lab, bot)
+	s.Grant(bot, lab, "read", "post")
+	var limited atomic.Bool
+	var refused, asked atomic.Int32
+	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if limited.Load() && r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/messages") {
+			if refused.Add(1) == 3 {
+				limited.Store(false) // the limit's window ends
+			}
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		s.ServeHTTP(w, r)
+	}))
+	defer h.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+	defer cancel()
+	ended := runAgent(ctx, t, connect(t, h.URL, s.Token(bot)), state.NewMemory(), agentFunc(func() {
+		if asked.Add(1) == 1 {
+			limited.Store(true)
+		}
+	}))
+	first := s.Post(lab, ana, core.ChannelAudience, "@bot first")
+	for refused.Load() < 3 && ctx.Err() == nil {
+		time.Sleep(20 * time.Millisecond)
+	}
+	second := s.Post(lab, ana, core.ChannelAudience, "@bot second")
+
+	see := s.Connect(ana)
+	scope, err := see.Resolve(t.Context(), "lab")
+	if err != nil {
+		t.Fatal(err)
+	}
+	answers := map[int64]int{}
+	for answers[second] == 0 && ctx.Err() == nil {
+		time.Sleep(50 * time.Millisecond)
+		es, err := see.Recent(t.Context(), scope, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		clear(answers)
+		for _, e := range es {
+			if e.Author.ID == bot {
+				answers[e.ThreadRootID]++
+			}
+		}
+	}
+	if answers[first] != 0 || answers[second] != 1 || asked.Load() != 2 {
+		t.Errorf("%d answers to the first question, %d to the second, after %d turns", answers[first], answers[second], asked.Load())
+	}
+	cancel()
+	<-ended
+}
+
 // A question behind messages that are too slow to get together is answered. This
 // needs the runner, because its other requests must not undo the smaller pages.
 func TestRunnerGetsPastSlowPages(t *testing.T) {
@@ -647,10 +739,6 @@ func TestRunnerGetsPastSlowPages(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
-	conn, err := runner.Connect(ctx, c, "lab")
-	if err != nil {
-		t.Fatal(err)
-	}
 	scope, err := c.Resolve(ctx, "lab")
 	if err != nil {
 		t.Fatal(err)
@@ -659,19 +747,7 @@ func TestRunnerGetsPastSlowPages(t *testing.T) {
 	if err := st.SetCursor(scope, first); err != nil {
 		t.Fatal(err)
 	}
-	quiet := slog.New(slog.DiscardHandler)
-	model, err := runner.NewModel(runner.ModelConfig{Provider: mock.New(), Budget: state.NewMemoryBudget(),
-		DailyTokens: 1 << 30, InputBytes: 32 << 10, OutputTokens: 100, Logger: quiet})
-	if err != nil {
-		t.Fatal(err)
-	}
-	r, err := runner.New(ctx, runner.Config{Connection: conn, State: st, Model: model, Agent: echo{},
-		Limits: core.DefaultLimits(), PollEvery: time.Second, Logger: quiet})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ended := make(chan error, 1)
-	go func() { ended <- r.Run(ctx) }()
+	ended := runAgent(ctx, t, c, st, echo{})
 
 	see := s.Connect(ana)
 	if _, err := see.Resolve(t.Context(), "lab"); err != nil {
@@ -825,12 +901,13 @@ func TestReplyTooLarge(t *testing.T) {
 
 func TestFailuresAreToldApart(t *testing.T) {
 	for in, want := range map[boundedhttp.Error]core.TransportErrorKind{
-		boundedhttp.UnknownHost: core.TransportUnknownHost,
-		boundedhttp.Blocked:     core.TransportBlocked,
-		boundedhttp.Unavailable: core.TransportUnavailable,
-		boundedhttp.Timeout:     core.TransportTimeout,
-		boundedhttp.Canceled:    core.TransportTimeout,
-		boundedhttp.Redirected:  core.TransportBadResponse,
+		boundedhttp.UnknownHost:  core.TransportUnknownHost,
+		boundedhttp.Blocked:      core.TransportBlocked,
+		boundedhttp.Unavailable:  core.TransportUnavailable,
+		boundedhttp.NotConnected: core.TransportUnavailable,
+		boundedhttp.Timeout:      core.TransportTimeout,
+		boundedhttp.Canceled:     core.TransportTimeout,
+		boundedhttp.Redirected:   core.TransportBadResponse,
 	} {
 		wantKind(t, transportError(in), want)
 	}

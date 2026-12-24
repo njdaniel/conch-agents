@@ -265,7 +265,7 @@ func TestTLSIsVerified(t *testing.T) {
 
 	c := client(t, Options{})
 	_, err := get(c, s.URL)
-	wantErr(t, err, Unavailable)
+	wantErr(t, err, NotConnected)
 	if requests.Load() != 0 {
 		t.Error("sent a request to an untrusted server")
 	}
@@ -281,7 +281,7 @@ func TestTLSIsVerified(t *testing.T) {
 }
 
 func TestOldTLSIsRefused(t *testing.T) {
-	for version, want := range map[uint16]error{tls.VersionTLS11: Unavailable, tls.VersionTLS12: nil} {
+	for version, want := range map[uint16]error{tls.VersionTLS11: NotConnected, tls.VersionTLS12: nil} {
 		s := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 		s.Config.ErrorLog = slog.NewLogLogger(slog.DiscardHandler, 0)
 		s.TLS = &tls.Config{MinVersion: tls.VersionTLS10, MaxVersion: version}

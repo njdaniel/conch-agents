@@ -229,9 +229,15 @@ func TestReplacedFileStopsClaims(t *testing.T) {
 	if fresh, err := s.Claim(general, 2, 0); fresh || err != core.StateMismatch {
 		t.Errorf("deleted: %v, %v", fresh, err)
 	}
+	if reserved, err := s.Reserve(1, 1, 10); reserved || err != core.StateMismatch {
+		t.Errorf("tokens of a deleted file: %v, %v", reserved, err)
+	}
 	mustOpen(t, path, testConfig())
 	if fresh, err := s.Claim(general, 2, 0); fresh || err != core.StateMismatch {
 		t.Errorf("replaced: %v, %v", fresh, err)
+	}
+	if reserved, err := s.Reserve(1, 1, 10); reserved || err != core.StateMismatch {
+		t.Errorf("tokens of a replaced file: %v, %v", reserved, err)
 	}
 }
 
@@ -293,6 +299,78 @@ func TestDamagedAndForeignFiles(t *testing.T) {
 	wantOpenError(t, filepath.Join(dir, "missing", "state.db"), testConfig(), core.StateUnavailable)
 }
 
+// A wrong path must not change another program's file, or another agent's.
+func TestRefusedFileIsUnchanged(t *testing.T) {
+	dir := t.TempDir()
+	theirs := filepath.Join(dir, "theirs.db")
+	db := openDB(t, "file:"+filepath.ToSlash(theirs)+"?_pragma=journal_mode(WAL)")
+	execSQL(t, db, `CREATE TABLE theirs (x)`)
+	text := filepath.Join(dir, "notes.txt")
+	if err := os.WriteFile(text, []byte(strings.Repeat("a plain text file\n", 1000)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	agent := filepath.Join(dir, "agent.db")
+	other := testConfig()
+	other.AgentID++
+	mustClose(t, mustOpen(t, agent, other))
+
+	refused := func(name, path string, want error) {
+		t.Helper()
+		if err := os.Chmod(path, 0o664); err != nil {
+			t.Fatal(err)
+		}
+		look := func() (string, os.FileMode) {
+			b, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			info, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return string(b), info.Mode()
+		}
+		bytesBefore, modeBefore := look()
+		wantOpenError(t, path, testConfig(), want)
+		if b, mode := look(); b != bytesBefore || mode != modeBefore {
+			t.Errorf("%s: the bytes changed: %v; the mode was %v and is %v", name, b != bytesBefore, modeBefore, mode)
+		}
+	}
+	refused("in use", theirs, core.StateLocked)
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	refused("write-ahead log", theirs, core.StateMismatch)
+	refused("text", text, core.StateCorrupt)
+	refused("another agent's", agent, core.StateMismatch)
+}
+
+// A file that takes the place of the one that was locked must not be adopted.
+func TestSwappedFileIsNotAdopted(t *testing.T) {
+	dir := t.TempDir()
+	path, other := filepath.Join(dir, "state.db"), filepath.Join(dir, "other.db")
+	s := mustOpen(t, path, testConfig())
+	if err := os.WriteFile(other, []byte("someone else's"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(other, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(other, path); err != nil {
+		t.Skip("this system doesn't replace an open file")
+	}
+	if err := s.adopt(); !errors.Is(err, core.StateMismatch) {
+		t.Errorf("got %v", err)
+	}
+	if after, err := os.Stat(path); err != nil || after.Mode() != before.Mode() {
+		t.Errorf("the mode was %v and is %v, %v", before.Mode(), after.Mode(), err)
+	}
+}
+
 func TestInvalidConfig(t *testing.T) {
 	step := []func(*sql.Tx) error{ddl(`CREATE TABLE app (x)`)}
 	for name, change := range map[string]func(*Config){
@@ -348,6 +426,44 @@ func TestFileIsPrivate(t *testing.T) {
 		if info.Mode().Perm() != 0o600 {
 			t.Errorf("%s has mode %v", f.Name(), info.Mode())
 		}
+	}
+}
+
+// A program that was killed while writing leaves a journal with old pages in it.
+func TestCopiedJournalBecomesPrivate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no Unix permissions")
+	}
+	dir := t.TempDir()
+	path, copied := filepath.Join(dir, "state.db"), filepath.Join(dir, "copy.db")
+	s := mustOpen(t, path, testConfig())
+	claim(t, s, 1, true)
+	mustClose(t, s)
+	db := openDB(t, "file:"+filepath.ToSlash(path)+"?_pragma=cache_size(1)&_pragma=cache_spill(1)")
+	db.SetMaxOpenConns(1)
+	execSQL(t, db, `BEGIN`)
+	execSQL(t, db, `CREATE TABLE big (x)`)
+	execSQL(t, db, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 500) INSERT INTO big SELECT zeroblob(1000) FROM n`)
+	for _, suffix := range []string{"", "-journal"} {
+		b, err := os.ReadFile(path + suffix)
+		if err != nil || len(b) == 0 {
+			t.Fatalf("%d bytes in %q, %v", len(b), suffix, err)
+		}
+		if err := os.WriteFile(copied+suffix, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(copied+suffix, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	execSQL(t, db, `ROLLBACK`)
+
+	s = mustOpen(t, copied, testConfig())
+	claim(t, s, 1, false) // the claim was kept
+	claim(t, s, 2, true)
+	info, err := os.Stat(copied + "-journal")
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("the journal: %v, %v", info, err)
 	}
 }
 

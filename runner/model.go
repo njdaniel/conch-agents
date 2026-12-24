@@ -42,7 +42,8 @@ type Model struct {
 	log      *slog.Logger
 
 	mu        sync.Mutex
-	notBefore time.Time // the provider asked us to wait until then
+	notBefore time.Time // leave the provider alone until then
+	failures  int       // in a row
 }
 
 var _ core.Provider = (*Model)(nil)
@@ -69,12 +70,22 @@ func NewModel(c ModelConfig) (*Model, error) {
 	return &Model{c: c, identity: id, log: logger(c.Logger)}, nil
 }
 
+// longestWait is how long a call waits for the provider to be asked again. One
+// failure must not cost the next question its answer.
+const longestWait = 5 * time.Second
+
 func (m *Model) Identity() core.ProviderIdentity { return m.identity }
 
 // Chat makes one call, or refuses it. It never retries. A request over
 // InputBytes is ProviderRefused. Once the day's tokens are used up it is
 // ProviderRateLimited until midnight UTC. A larger MaxOutputTokens than allowed
 // is lowered.
+//
+// After a failure that may pass, the provider is left alone for a second, and for
+// longer each time in a row, up to a minute or what it asked for. After a timeout
+// it is always about a second. A call waits
+// for a few seconds, and is ProviderRateLimited if that isn't enough.
+// A failed call stays charged in full, unless the provider certainly never got it.
 func (m *Model) Chat(ctx context.Context, r core.ChatRequest) (core.ChatResponse, error) {
 	switch err := ctx.Err(); {
 	case errors.Is(err, context.DeadlineExceeded):
@@ -88,10 +99,18 @@ func (m *Model) Chat(ctx context.Context, r core.ChatRequest) (core.ChatResponse
 	}
 	r.MaxOutputTokens = min(r.MaxOutputTokens, m.c.OutputTokens)
 
-	now := time.Now()
-	if wait := m.wait(now); wait > 0 {
-		return refuse(core.ProviderRateLimited, wait)
+	for wait := m.wait(time.Now()); wait > 0; wait = m.wait(time.Now()) {
+		if wait > longestWait {
+			return refuse(core.ProviderRateLimited, wait)
+		}
+		sleep(ctx, wait)
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return refuse(core.ProviderTimeout, 0)
+		} else if ctx.Err() != nil {
+			return refuse(core.ProviderUnavailable, 0)
+		}
 	}
+	now := time.Now()
 	day, reserved := core.Day(now), core.ReserveTokens(r)
 	ok, err := m.c.Budget.Reserve(day, reserved, m.c.DailyTokens)
 	if err != nil {
@@ -107,12 +126,23 @@ func (m *Model) Chat(ctx context.Context, r core.ChatRequest) (core.ChatResponse
 	a, err := m.c.Provider.Chat(ctx, r)
 	if err != nil {
 		var failed *core.ProviderError
-		if errors.As(err, &failed) && failed.Kind == core.ProviderRateLimited {
-			m.hold(core.Backoff(1, failed.RetryAfter))
+		if errors.As(err, &failed) {
+			// Somebody's stop command says nothing about the provider.
+			if !errors.Is(ctx.Err(), context.Canceled) {
+				m.failed(*failed)
+			}
+			if failed.NotSent {
+				if err := m.c.Budget.Settle(day, reserved, 0); err != nil {
+					m.log.Error("model call not settled", "code", code(err), "tokens", reserved)
+				} else {
+					reserved = 0
+				}
+			}
 		}
 		m.log.Warn("model call failed", "code", code(err), "tokens", reserved)
 		return core.ChatResponse{}, err
 	}
+	m.worked()
 	used := core.ChargeTokens(r, a)
 	if err := m.c.Budget.Settle(day, reserved, used); err != nil {
 		m.log.Error("model call not settled", "code", code(err), "tokens", reserved)
@@ -121,19 +151,47 @@ func (m *Model) Chat(ctx context.Context, r core.ChatRequest) (core.ChatResponse
 	return a, nil
 }
 
-// wait is how long the provider still wants to be left alone.
+// wait is how long to leave the provider alone.
 func (m *Model) wait(now time.Time) time.Duration {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.notBefore.Sub(now)
 }
 
-func (m *Model) hold(d time.Duration) {
+// failed leaves the provider alone for a while if it asked for that or seems to
+// be down. Each question would otherwise use up tokens for nothing. Calls that
+// were running together count as one failure.
+func (m *Model) failed(e core.ProviderError) {
+	switch e.Kind {
+	case core.ProviderRateLimited, core.ProviderUnavailable, core.ProviderTimeout:
+	default:
+		if e.RetryAfter <= 0 {
+			return
+		}
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if until := time.Now().Add(d); until.After(m.notBefore) {
+	now := time.Now()
+	var pause time.Duration
+	if e.Kind == core.ProviderTimeout && e.RetryAfter <= 0 {
+		// One person's slow question can cause it, so it must not add up to a
+		// long pause for everyone. It has already taken a whole time limit.
+		pause = core.Backoff(1, 0)
+	} else {
+		if !now.Before(m.notBefore) {
+			m.failures++
+		}
+		pause = core.Backoff(m.failures, e.RetryAfter)
+	}
+	if until := now.Add(pause); until.After(m.notBefore) {
 		m.notBefore = until
 	}
+}
+
+func (m *Model) worked() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.failures = 0
 }
 
 // Disclosure tells people which model reads their messages, and where. It

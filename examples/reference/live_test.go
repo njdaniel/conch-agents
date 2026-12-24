@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/njdaniel/conch-agents/core"
-	"github.com/njdaniel/conch-agents/livetest"
+	"github.com/njdaniel/conch-agents/internal/livetest"
 )
 
 const (
@@ -485,12 +485,16 @@ func eachPermission(t *testing.T, p programs) {
 			}
 			c.give(l)
 			w := l.watch(t, "lab")
-			answered := []int64{l.ask(l.channel, l.alice, core.ChannelAudience)}
 			if !c.canStart {
 				l.start(t)
-				answered = append(answered, refused) // it never saw it, so it can still answer
+				w.expect(t, l.helper, refused) // it never saw it, so it can still answer
+				return
 			}
-			w.expect(t, l.helper, answered...)
+			// It would leave the model alone for a minute, but this command needs
+			// none, and shows it that posting works again.
+			disclosed := l.Post(l.channel, l.alice, core.ChannelAudience, "@helper model")
+			w.expect(t, l.helper, disclosed)
+			w.expect(t, l.helper, disclosed, l.ask(l.channel, l.alice, core.ChannelAudience))
 		})
 	}
 }
