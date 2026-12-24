@@ -846,12 +846,67 @@ func TestSlowPagesShrink(t *testing.T) {
 	}
 }
 
+// The runner polls for new messages while it waits to read the newest again. What
+// those polls find, mostly nothing, must not bring back a page that was too slow.
+func TestPollsKeepTheSizeOfRecent(t *testing.T) {
+	s := memory.New("http://unused.example", "unused")
+	id := s.AddChannel("lab")
+	ana, bot := s.AddPrincipal("ana", core.KindHuman), s.AddPrincipal("bot", core.KindAgent)
+	s.Join(id, ana)
+	s.Join(id, bot)
+	s.Grant(bot, id, "read")
+	last := int64(0)
+	for range 3 {
+		last = s.Post(id, ana, core.ChannelAudience, strings.Repeat("a", 200_000))
+	}
+	var mu sync.Mutex
+	var asked []string
+	h := httptest.NewServer(stalling(s, 300_000, func(route, limit string) {
+		mu.Lock()
+		defer mu.Unlock()
+		if strings.HasSuffix(route, " desc") {
+			asked = append(asked, limit)
+		}
+	}))
+	defer h.Close()
+	c, err := New(Config{Server: h.URL, Token: token(t, s.Token(bot)), Timeout: 500 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.growAfter = 0 // as if every wait were long enough
+	scope, err := c.Resolve(t.Context(), "lab")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 3 {
+		es, err := c.Recent(t.Context(), scope, 100)
+		if i < 2 {
+			wantKind(t, err, core.TransportTimeout)
+		} else if err != nil || len(es) != 1 || es[0].ID != last {
+			t.Errorf("%d messages, %v", len(es), err)
+		}
+		for range 3 {
+			if p, err := c.Events(t.Context(), scope, last); err != nil || len(p.Events) != 0 {
+				t.Errorf("a poll: %d messages, %v", len(p.Events), err)
+			}
+			if _, err := c.Recent(t.Context(), scope, 1); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if got, want := strings.Join(asked, " "), "100 1 1 1 10 1 1 1 1 1 1 1"; got != want {
+		t.Errorf("asked for %s newest messages, want %s", got, want)
+	}
+}
+
 // The runner waits longer and longer after failures, so any time may have passed
 // before the next call. The smaller size must be tried all the same.
 func TestWaitingDoesNotGrowThePage(t *testing.T) {
 	_, c, scope := newStub(t)
 	c.growAfter = 0 // as if every wait were long enough
-	id, ctx, slow := scope.ChannelID, t.Context(), fail(core.TransportTimeout)
+	id, ctx, slow := pages{channelID: scope.ChannelID}, t.Context(), fail(core.TransportTimeout)
 	next := func(want int) {
 		t.Helper()
 		for range 3 {
@@ -884,7 +939,7 @@ func TestCancelledCallKeepsThePageSize(t *testing.T) {
 	cancel()
 	_, err := c.Events(ctx, scope, 0)
 	wantKind(t, err, core.TransportTimeout)
-	if n := c.pageSize(scope.ChannelID); n != pageSize {
+	if n := c.pageSize(pages{channelID: scope.ChannelID}); n != pageSize {
 		t.Errorf("the next page has %d messages", n)
 	}
 }

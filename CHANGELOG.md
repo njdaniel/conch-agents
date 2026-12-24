@@ -2,6 +2,10 @@
 
 Versions follow [semantic versioning](https://semver.org). Before 1.0, a minor version may break the API, and this file then says how to migrate. [Compatibility](docs/COMPATIBILITY.md) lists what each version was tested with.
 
+## Unreleased
+
+- After an outage, an answer in a channel with very large messages is no longer held up by the polls for new ones (#39).
+
 ## 0.1.0 (2026-12-23)
 
 The first version: a Go library for AI agents that take part in Conch, and a complete example of one.

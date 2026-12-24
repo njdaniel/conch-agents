@@ -84,10 +84,17 @@ type Client struct {
 
 	mu    sync.Mutex
 	names map[int64]string // what each channel was resolved by
-	sizes map[int64]size   // only of channels that were too slow
+	sizes map[pages]size   // only of those that were too slow
 }
 
 var _ core.Transport = (*Client)(nil)
+
+// pages are the calls that share a size. Those for the newest messages have their
+// own, because polls for new ones are mostly empty and say nothing about them.
+type pages struct {
+	channelID int64
+	newest    bool
+}
 
 // size is how many messages of a channel to ask for at once.
 type size struct {
@@ -98,18 +105,18 @@ type size struct {
 // pageSize returns how many messages to ask for. A while after a page of the
 // current size worked, it tries more again, one step at a time. Time alone is no
 // reason to: the caller may just have waited after a failure.
-func (c *Client) pageSize(channelID int64) int {
+func (c *Client) pageSize(p pages) int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	s, slow := c.sizes[channelID]
+	s, slow := c.sizes[p]
 	if !slow {
 		return pageSize
 	}
 	if !s.worked.IsZero() && time.Since(s.worked) >= c.growAfter {
 		s = size{most: s.most * 10}
-		c.sizes[channelID] = s
+		c.sizes[p] = s
 		if s.most >= pageSize {
-			delete(c.sizes, channelID)
+			delete(c.sizes, p)
 		}
 	}
 	return s.most
@@ -117,17 +124,17 @@ func (c *Client) pageSize(channelID int64) int {
 
 // learn takes note of how a call for n messages ended. It makes later pages
 // smaller if this one took too long, by our own limit or the caller's.
-func (c *Client) learn(ctx context.Context, channelID int64, n int, err error) {
+func (c *Client) learn(ctx context.Context, p pages, n int, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	s, slow := c.sizes[channelID]
+	s, slow := c.sizes[p]
 	switch {
 	case err == nil && slow && n == s.most && s.worked.IsZero():
 		s.worked = time.Now()
-		c.sizes[channelID] = s
+		c.sizes[p] = s
 	case n > 1 && errors.Is(err, core.TransportTimeout) && ctx.Err() != context.Canceled:
 		if smaller := max(n/10, 1); !slow || smaller < s.most { // another call may have got further
-			c.sizes[channelID] = size{most: smaller}
+			c.sizes[p] = size{most: smaller}
 		}
 	}
 }
@@ -169,7 +176,7 @@ func New(c Config) (*Client, error) {
 		community = path
 	}
 	return &Client{instance: origin, community: community, base: origin + path, token: c.Token, http: h,
-		growAfter: time.Minute, names: map[int64]string{}, sizes: map[int64]size{}}, nil
+		growAfter: time.Minute, names: map[int64]string{}, sizes: map[pages]size{}}, nil
 }
 
 const pathChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~"
@@ -228,7 +235,8 @@ func (c *Client) Events(ctx context.Context, s core.Scope, after int64) (core.Pa
 		return core.Page{}, fail(core.TransportRejected)
 	}
 	var page core.Page
-	n := c.pageSize(s.ChannelID)
+	polls := pages{channelID: s.ChannelID}
+	n := c.pageSize(polls)
 	err := c.inChannel(ctx, s, func(name string) error {
 		w, err := c.messages(ctx, name, n, url.Values{"after": {format(after)}})
 		if err != nil {
@@ -253,7 +261,7 @@ func (c *Client) Events(ctx context.Context, s core.Scope, after int64) (core.Pa
 		page.NextAfter = w.next
 		return nil
 	})
-	c.learn(ctx, s.ChannelID, n, err)
+	c.learn(ctx, polls, n, err)
 	if err != nil {
 		return core.Page{}, err
 	}
@@ -305,7 +313,8 @@ func (c *Client) Recent(ctx context.Context, s core.Scope, limit int) ([]core.Ev
 		return nil, fail(core.TransportRejected)
 	}
 	var es []core.Event
-	limit = min(limit, c.pageSize(s.ChannelID))
+	newest, one := pages{s.ChannelID, true}, limit == 1
+	limit = min(limit, c.pageSize(newest))
 	err := c.inChannel(ctx, s, func(name string) error {
 		w, err := c.messages(ctx, name, limit, url.Values{"order": {"desc"}})
 		if err != nil {
@@ -322,7 +331,9 @@ func (c *Client) Recent(ctx context.Context, s core.Scope, limit int) ([]core.Ev
 		}
 		return nil
 	})
-	c.learn(ctx, s.ChannelID, limit, err)
+	if !one { // whoever wants only one message learns nothing about pages
+		c.learn(ctx, newest, limit, err)
+	}
 	if err != nil {
 		return nil, err
 	}
