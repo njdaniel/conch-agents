@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"database/sql"
 	"database/sql/driver"
@@ -244,22 +245,40 @@ func TestKilledDuringReset(t *testing.T) {
 	}
 }
 
-// TestKilledAtAnyMoment also hits the moments inside SQLite's own commit.
+// TestKilledAtAnyMoment also hits the moments inside SQLite's own commit. It
+// waits for progress and not for a fixed time, in which a busy machine may do
+// nothing.
 func TestKilledAtAnyMoment(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "state.db")
 	for i := range 15 {
 		cmd := command(t, "loop", path, 0)
+		var said bytes.Buffer
+		cmd.Stderr = &said
+		want := checkActs(t, path) + 1 + i%3
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(150*time.Millisecond + time.Duration(i)*7*time.Millisecond)
+		t.Cleanup(func() { _ = cmd.Process.Kill() })
+		ended := make(chan struct{})
+		go func() { _ = cmd.Wait(); close(ended) }()
+		problem := ""
+		for limit := time.After(time.Minute); problem == "" && checkActs(t, path) < want; {
+			select {
+			case <-ended:
+				problem = "it ended by itself: " + said.String()
+			case <-limit:
+				problem = "a minute wasn't enough"
+			case <-time.After(time.Millisecond):
+			}
+		}
+		// An event takes a few milliseconds, most of them in commits.
+		time.Sleep(time.Duration(i) * 700 * time.Microsecond)
 		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-		checkActs(t, path)
-	}
-	if n := checkActs(t, path); n < 15 {
-		t.Errorf("only %d events: the test proved little", n)
+		<-ended
+		if n := checkActs(t, path); problem != "" {
+			t.Fatalf("process %d, with %d of %d events: %s", i, n, want, problem)
+		}
 	}
 	mustOpen(t, path, crashConfig())
 }
