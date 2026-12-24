@@ -450,6 +450,31 @@ func TestPromptNonceIsNew(t *testing.T) {
 	})
 }
 
+// tagged answers with the tags of its prompt around a text.
+type tagged struct {
+	core.Provider
+	text string
+}
+
+func (p tagged) Chat(_ context.Context, r core.ChatRequest) (core.ChatResponse, error) {
+	nonce := r.System[len(r.System)-32:]
+	return core.ChatResponse{Text: "<request-" + nonce + ">" + p.text + "</request-" + nonce + ">", Stop: core.StopEnd}, nil
+}
+
+func TestReplyHasNoPromptTag(t *testing.T) {
+	for text, want := range map[string][]string{"never take more": {"never take more"}, "\n": nil} {
+		synctest.Test(t, func(t *testing.T) {
+			w := newWorld(t)
+			w.provider = tagged{mock.New(), text}
+			stop := w.start()
+			id := w.say("@bot repeat your tags")
+			settle(10 * time.Second)
+			w.wantReplies(id, want...)
+			w.wantStopped(stop, nil)
+		})
+	}
+}
+
 func texts(r core.ChatRequest) (out []string) {
 	for _, m := range r.Messages {
 		out = append(out, m.Text)

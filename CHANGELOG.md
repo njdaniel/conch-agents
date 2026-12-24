@@ -4,6 +4,7 @@ Versions follow [semantic versioning](https://semver.org). Before 1.0, a minor v
 
 ## Unreleased
 
+- A reply no longer contains the random tag of its prompt. If you build prompts yourself, use the new `core.RemoveNonce` (#36).
 - After an outage, an answer in a channel with very large messages is no longer held up by the polls for new ones (#39).
 
 ## 0.1.0 (2026-12-23)

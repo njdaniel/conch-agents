@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -207,6 +208,99 @@ func tagTail(s string) int {
 		}
 	}
 	return len(s)
+}
+
+// RemoveNonce takes a prompt's nonce, and any tag around it, out of the answer to
+// that prompt. Models sometimes repeat them. Case, the lookalikes that fold
+// knows, and anything but letters and digits in between make no difference. At
+// the end, where an answer can be cut off, the nonce's first eight digits are
+// enough. Text without the nonce isn't changed. If only punctuation would be
+// left, nothing is.
+func RemoveNonce(text, nonce string) string {
+	if !strongNonce(nonce) {
+		return text
+	}
+	nonce = strings.Map(func(r rune) rune { return rune(fold(r)) }, nonce) // "0" looks like "o"
+	// What is left on both sides could make up the nonce again.
+	for range 8 {
+		cut := cutNonce(text, []byte(nonce))
+		if cut == text {
+			return text
+		}
+		text = cut
+		if !strings.ContainsFunc(text, func(r rune) bool {
+			return !ignorable(r) && (unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.In(r, unicode.So, unicode.Sc))
+		}) {
+			return ""
+		}
+	}
+	return "" // no accident
+}
+
+func cutNonce(text string, nonce []byte) string {
+	// The letters and digits as they look, and where each one starts and ends.
+	var letters []byte
+	var starts, ends []int
+	for i, r := range text {
+		c := fold(r)
+		plain := c >= 'a' && c <= 'z' || c >= '0' && c <= '9'
+		// Some invisible characters count as letters.
+		if ignorable(r) || !plain && !unicode.IsLetter(r) && !unicode.IsNumber(r) {
+			continue
+		}
+		if !plain {
+			c = 0
+		}
+		_, size := utf8.DecodeRuneInString(text[i:])
+		letters, starts, ends = append(letters, c), append(starts, i), append(ends, i+size)
+	}
+	var b strings.Builder
+	done := 0 // how much of text is dealt with
+	cut := func(first, last int) {
+		b.WriteString(text[done:max(done, tagStart(text, letters, starts, ends, first))])
+		done = ends[last]
+		for _, closing := range []string{"\">", "'>", ">", "\uff1e"} {
+			if strings.HasPrefix(text[done:], closing) {
+				done += len(closing)
+				break
+			}
+		}
+	}
+	from := 0
+	for {
+		at := bytes.Index(letters[from:], nonce)
+		if at < 0 {
+			break
+		}
+		cut(from+at, from+at+len(nonce)-1)
+		from += at + len(nonce)
+	}
+	for n := len(nonce) - 1; n >= 8; n-- {
+		if bytes.HasSuffix(letters[from:], nonce[:n]) {
+			cut(len(letters)-n, len(letters)-1)
+			break
+		}
+	}
+	return b.String() + text[done:]
+}
+
+// tagStart returns where the tag starts whose nonce starts at letter i. It knows
+// <request-NONCE>, </request-NONCE>, <request nonce="NONCE"> and the like. A
+// tag's name without any of its punctuation is just a word, and stays.
+func tagStart(text string, letters []byte, starts, ends []int, i int) int {
+	const brackets = "</@\uff1c\uff0f\uff20"
+	open := func(i int) int { return len(strings.TrimRight(text[:starts[i]], brackets)) }
+	for _, name := range []string{"nonce", tagMemory, tagConversation, tagRequest} {
+		n := i - len(name)
+		if n < 0 || string(letters[n:i]) != name {
+			continue
+		}
+		between := text[ends[i-1]:starts[i]]
+		if strings.Trim(between, "-_= '\"\\") == "" && (strings.ContainsAny(between, "-_=") || open(n) < starts[n]) {
+			i = n
+		}
+	}
+	return open(i)
 }
 
 // ignorable reports whether r is blank, invisible or only an accent.
