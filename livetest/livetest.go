@@ -280,17 +280,12 @@ func (s *Server) CLI(personID int64, args ...string) string {
 func (s *Server) Adopt(channelID int64, name string) { s.channels[channelID] = name }
 
 // Script runs shell commands as the operator, with conch in the PATH, and returns
-// what they print. It stops at the first command that fails. It is for checking
-// the commands in a guide.
-func (s *Server) Script(commands string) string {
-	s.t.Helper()
-	out, err := s.run("/bin/sh", []string{
+// what they print. The error is that of the last command. It is for checking the
+// commands in a guide.
+func (s *Server) Script(commands string) (string, error) {
+	return s.run("/bin/sh", []string{
 		"CONCH_SERVER=" + s.URL(), "CONCH_TOKEN=" + s.operator, "PATH=" + s.bin + ":/usr/bin:/bin",
-	}, "-euc", commands)
-	if err != nil {
-		s.t.Fatalf("script: %v", err)
-	}
-	return out
+	}, "-c", commands)
 }
 
 // run runs a program without any of this process's environment, which may hold

@@ -12,9 +12,8 @@ import (
 )
 
 // cost measures what the library itself takes, with a model that answers at
-// once. It asserts nothing, because the numbers depend on the computer:
-//
-//	CONCH_MEASURE=1 make test-live
+// once. It asserts nothing, because the numbers depend on the computer.
+// docs/benchmarks/reference-agent.md has the command.
 func cost(t *testing.T, p programs) {
 	if os.Getenv("CONCH_MEASURE") == "" {
 		t.Skip("CONCH_MEASURE is not set")

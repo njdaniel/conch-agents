@@ -4,7 +4,7 @@ The reference agent is a small, complete agent for a real Conch server: [example
 
 > **The agent can read everything said to a whole channel it is in**, whether or not anybody mentions it. The program ignores what isn't for it, but the computer it runs on, and anyone who steals its credential, can see it all. Only add it to channels where everybody accepts that.
 
-You need an operator's sign-in for Conch, and Go to build the program. Every command below runs against a real Conch in this repository's tests.
+You need an operator's sign-in for Conch, and Go to build the program. This repository's tests run the Conch commands of steps 2 and 5 word for word against a real Conch.
 
 ## 1. Build it
 
@@ -14,21 +14,24 @@ go build -o conch-reference ./examples/reference
 
 ## 2. Give it a channel and a credential
 
-Run this where the `conch` command is, with `CONCH_SERVER` set to your server's address and `CONCH_TOKEN` to an operator's token. It creates files, so use a directory of your own.
+Run this where the `conch` command is, with `CONCH_SERVER` set to your server's address and `CONCH_TOKEN` to an operator's token. Use a directory of your own, because it creates a file. It needs names that aren't in use yet, and stops if `lab` or `helper` is.
 
 <!-- tested: setup -->
 ```sh
+(
+set -eu
 umask 077 # the credential must be readable only by you
 
 # A private channel just for the agent. The one who creates it is a member.
 channel=$(conch admin channel create lab | sed -n 's/.*(id \([0-9]*\))$/\1/p')
-conch admin channel settings --private lab
+: "${channel:?no channel was created}"
 
 # Tell people before the agent arrives. Name the model that you will use.
 conch channels topic lab "An AI agent, @helper, reads everything here. Model: llama3.1:8b, on our own server. Send '@helper model' to check."
 
 # The agent, and exactly what it may do.
 agent=$(conch admin principal create --kind agent helper | sed -n 's/.*(id \([0-9]*\))$/\1/p')
+: "${agent:?no agent was created}"
 conch admin manifest put "$agent" <<EOF
 {
   "display_name": "helper",
@@ -41,10 +44,17 @@ EOF
 conch admin member add lab "$agent"
 
 # Its own credential, never a person's.
-conch admin credential issue --label "reference agent" "$agent" > token
+conch admin credential issue --label "reference agent" "$agent" > token.new
+mv token.new token
+echo "Done. The channel's id is $channel and the agent's is $agent"
+)
 ```
 
-Then add the people who should talk to it, with `conch admin member add lab <their id>`.
+If it stops partway, nothing after that point was done. Look at what exists before trying again, or start over with other names.
+
+Add the people who should talk to it, with `conch admin member add lab <their id>`.
+
+**Don't run the agent with your operator's token around.** Programs inherit it from the shell, and whoever takes over the agent could then do anything you can. Run `unset CONCH_TOKEN` when you are done, and preferably run the agent as another user, or on another computer, than the one where you sign in to `conch`.
 
 - **The manifest is the real limit.** Conch enforces it even if the agent's computer is taken over. Leave any of its four permissions out and the agent can't work; add nothing to it.
 - **Keep the rate limit.** In Conch, a missing one means unlimited. This one allows 20 messages a minute, which is also the program's own limit.
@@ -83,13 +93,14 @@ The program accepts only models on this computer or a private address. A hosted 
 
 - It answers a person's mention, and replies in a thread that began with one.
 - It ignores whispers, nets, other agents and messages older than ten minutes.
+- It answers up to 6 questions a minute from each person, and 20 in all. It drops the rest.
 - It answers at most once. If it is stopped or cut off while answering, that question can stay unanswered, so ask again.
 - `@helper model` says which model answers and where. `@helper stop` ends your earlier requests.
 - Its log and its state hold ids and codes, never what people wrote.
 
 ## 4. Keep it running
 
-It ends with status 1 if trying again may help, such as when Conch can't be reached at the start, and with 2 if you have to change something, such as after its credential was revoked. Once it runs, it waits by itself while Conch is away. With systemd, as a user of its own:
+It ends with status 1 if trying again may help, such as when Conch can't be reached at the start, and with 3 if you have to change something, such as after its credential was revoked. Once it runs, it waits by itself while Conch is away. With systemd, as a user of its own:
 
 ```ini
 [Unit]
@@ -106,7 +117,7 @@ WorkingDirectory=/var/lib/conch-reference
 ExecStart=/usr/local/bin/conch-reference -server https://conch.example -channel lab -token-file token -state state.db
 Restart=on-failure
 RestartSec=30
-RestartPreventExitStatus=2
+RestartPreventExitStatus=3
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
@@ -120,27 +131,38 @@ Put `token` in `/var/lib/conch-reference`, owned by that user and with mode 0600
 
 ## 5. Stop it
 
-**For now:** stop the program with Ctrl-C or `systemctl stop`. Conch and its people carry on without it. If it starts again within ten minutes, it answers what it missed.
+**For now:** stop the program with Ctrl-C or `systemctl stop`. Conch and its people carry on without it. If it starts again within ten minutes, it answers what it missed, within its limits: 6 questions a minute from each person and 16 waiting in a channel. It drops the rest for good.
 
-**At once, whatever its computer does:** disable the agent in Conch. All its credentials stop working, and the program ends by itself within seconds. After `enable` it needs a new one: the old ones stay refused.
+**At once, whatever its computer does:** disable the agent in Conch. All its credentials stop working, and the program ends by itself within seconds. `conch admin principal list --kind agent` shows its id; put it in `agent`, as in `agent=3`. After `enable` it needs a new one: the old ones stay refused.
 
 <!-- tested: disable -->
 ```sh
 conch admin principal disable "$agent"
 ```
 
-**To replace a credential,** for example because it may have leaked: list them, revoke the old one by its id, issue a new one and start the program again.
+**To replace a credential,** for example because it may have leaked, first find its id. This lists all that the agent has, with the id first:
+
+```sh
+conch admin credential list "$agent"
+```
+
+Put the id of the old one in `old`, as in `old=7`. This then revokes it, and only if that worked does it make a new one:
 
 <!-- tested: replace -->
 ```sh
-umask 077 # as in step 2, or the program refuses the file
-conch admin credential list "$agent" # the id comes first
+(
+set -eu
+umask 077
 conch admin credential revoke "$old"
 conch admin credential issue --label "reference agent" "$agent" > token.new
 mv token.new token
+conch admin credential list "$agent" # check that the old one is revoked
+)
 ```
 
-**For good:** disable the agent, take it out of the channel with `conch admin member remove lab "$agent"`, delete `token` and the state file, and change the channel's topic.
+Then start the program again with the new `token`.
+
+**For good:** disable the agent, take it out of the channel with `conch admin member remove --yes lab "$agent"`, delete `token` and the state file, and change the channel's topic.
 
 ## What it costs
 

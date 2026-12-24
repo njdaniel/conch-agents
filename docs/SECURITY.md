@@ -171,7 +171,7 @@ Report vulnerabilities through [GitHub private vulnerability reporting](https://
 
 Framework controls that apply to Milestone 1. Rows with no Milestone 1 test say why.
 
-`TestLive` in `examples/reference` also runs a whole agent, as its own process, against a real Conch. It covers T1 to T3 and T6 to T9 where the server matters: at most one answer across restarts, and a kill while the model is busy; no answer in a channel that it wasn't given, to a whisper, on a net or to another agent; each permission of the manifest taken away; Conch's rate limit; a revoked credential, a person's and another agent's; no text or token in the log or the state; and the setup guide's commands, word for word.
+`TestLive` in `examples/reference` also runs a whole agent, as its own process, against a real Conch. It covers T2, T3 and T6 to T9 where the server matters: at most one answer across restarts, and a kill while the model is busy; no answer in a channel that it wasn't given, to a whisper, on a net or to another agent; each permission of the manifest taken away; Conch's rate limit; a revoked credential, a person's and another agent's; no text or token in the log or the state; and the setup guide's Conch commands, word for word.
 
 | Threat | Control | Tests |
 |---|---|---|

@@ -33,7 +33,7 @@ import (
 // How the program ends, so that a supervisor knows whether to start it again.
 const (
 	exitRetry  = 1 // it may work later: Conch can't be reached, for example
-	exitRefuse = 2 // a person has to change something first
+	exitRefuse = 3 // a person has to change something first; Go itself uses 2 for a crash
 )
 
 func main() {

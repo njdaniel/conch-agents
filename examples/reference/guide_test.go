@@ -1,9 +1,13 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -31,31 +35,59 @@ func guideStep(t *testing.T, name string) string {
 func guide(t *testing.T, p programs) {
 	s := livetest.Start(t, p.conch)
 	dir := t.TempDir()
-	in := "cd '" + dir + "'\n"
-	out := strings.Fields(s.Script(in + guideStep(t, "setup") + "echo ids $channel $agent\n"))
-	number := func(i int) int64 {
-		n, err := strconv.ParseInt(out[len(out)-i], 10, 64)
+	token := filepath.Join(dir, "token")
+	try := func(commands string) (string, error) { return s.Script("cd '" + dir + "'\n" + commands) }
+	do := func(commands string) string {
+		t.Helper()
+		out, err := try(commands)
 		if err != nil {
-			t.Fatalf("the guide's commands found no id: %v", err)
+			t.Fatalf("%v\n%s", err, commands)
 		}
-		return n
+		return out
 	}
-	channel, agent := number(2), number(1)
-	in += "agent=" + strconv.FormatInt(agent, 10) + "\n"
+
+	out := do(guideStep(t, "setup"))
+	m := regexp.MustCompile(`channel's id is ([0-9]+) and the agent's is ([0-9]+)`).FindStringSubmatch(out)
+	if m == nil {
+		t.Fatalf("no ids in %q", out)
+	}
+	channel, agent := number(t, m[1]), number(t, m[2])
+	set := "agent=" + m[2] + "\n"
 
 	alice := s.AddPrincipal("alice", core.KindHuman)
-	s.Script("conch admin member add lab " + strconv.FormatInt(alice, 10))
+	do("conch admin member add lab " + strconv.FormatInt(alice, 10))
 	s.Adopt(channel, "lab")
-	l := &lab{Server: s, programs: p, channel: channel, alice: alice, helper: agent,
-		token: filepath.Join(dir, "token"), state: filepath.Join(dir, "state.db")}
-	if topic := s.Script("conch channels topic lab"); !strings.Contains(topic, "AI agent") {
+	l := &lab{Server: s, programs: p, channel: channel, alice: alice, helper: agent, token: token, state: filepath.Join(dir, "state.db")}
+	if topic := do("conch channels topic lab"); !strings.Contains(topic, "AI agent") {
 		t.Errorf("topic %q", topic)
 	}
-	if all := s.Script("conch channels list"); !strings.Contains(all, " private ") {
+	if all := do("conch channels list"); !strings.Contains(all, " private ") {
 		t.Errorf("the channel isn't private: %s", all)
 	}
-	if m := s.Script("conch admin manifest get " + strconv.FormatInt(agent, 10)); !strings.Contains(m, "messages.post") {
-		t.Errorf("manifest %q", m)
+	exactly(t, do(set+`conch admin manifest get --json "$agent"`), channel)
+
+	// A second time it must stop at once, and leave everything as it was.
+	do(`conch channels topic lab "somebody's own"`)
+	before, err := os.ReadFile(token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := try(guideStep(t, "setup")); err == nil {
+		t.Error("the setup went on although the channel exists")
+	}
+	if topic := do("conch channels topic lab"); !strings.Contains(topic, "somebody's own") {
+		t.Errorf("a second setup changed the topic to %q", topic)
+	}
+
+	// The same without an id to revoke: no new credential, which would hide that
+	// the old one still works.
+	for _, old := range []string{"", "old=\n", "old=999\n"} {
+		if _, err := try(set + old + guideStep(t, "replace")); err == nil {
+			t.Errorf("with %q, a credential was replaced without revoking one", old)
+		}
+	}
+	if after, err := os.ReadFile(token); err != nil || !bytes.Equal(before, after) {
+		t.Errorf("a step that failed changed the token, %v", err)
 	}
 
 	a := l.start(t)
@@ -63,29 +95,68 @@ func guide(t *testing.T, p programs) {
 	first := l.ask(channel, alice, core.ChannelAudience)
 	w.expect(t, agent, first)
 
-	// Replace the credential. The guide's reader picks the id from the list,
-	// which also has the watcher's.
-	list, old := s.Script("conch admin credential list "+strconv.FormatInt(agent, 10)), ""
+	// The guide's reader picks the id from the list, which also has the watcher's.
+	list, old := do(set+`conch admin credential list "$agent"`), ""
 	for line := range strings.Lines(list) {
 		if strings.Contains(line, "reference agent") {
 			old, _, _ = strings.Cut(line, " ")
 		}
 	}
-	if _, err := strconv.Atoi(old); err != nil {
-		t.Fatalf("no id for the agent's credential in:\n%s", list)
+	number(t, old)
+	for line := range strings.Lines(do(set + "old=" + old + "\n" + guideStep(t, "replace"))) {
+		if strings.HasPrefix(line, old+" ") && !strings.Contains(line, "revoked") {
+			t.Errorf("the list doesn't say that the old one is revoked: %s", line)
+		}
 	}
-	s.Script(in + "old=" + old + "\n" + guideStep(t, "replace"))
 	a.exits(t, exitRefuse, core.TransportUnauthorized)
 	a = l.start(t)
 	second := l.ask(channel, alice, core.ChannelAudience)
 	w.expect(t, agent, first, second)
 
-	s.Script(in + guideStep(t, "disable"))
+	if all := do("conch admin principal list --kind agent"); !strings.Contains(all, "helper") {
+		t.Errorf("the agent isn't in %q", all)
+	}
+	do(set + guideStep(t, "disable"))
 	a.exits(t, exitRefuse, core.TransportUnauthorized)
 	l.launch(t).exits(t, exitRefuse, core.TransportUnauthorized)
 	if _, err := w.Identity(t.Context()); !errors.Is(err, core.TransportUnauthorized) {
 		t.Errorf("another credential of a disabled agent: %v", err)
 	}
-	s.Script(in + "conch admin principal enable $agent")
+	do(set + `conch admin principal enable "$agent"`)
 	l.launch(t).exits(t, exitRefuse, core.TransportUnauthorized)
+	do(set + `conch admin member remove --yes lab "$agent"`)
+}
+
+func number(t *testing.T, s string) int64 {
+	t.Helper()
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil {
+		t.Fatalf("%q isn't an id", s)
+	}
+	return n
+}
+
+// exactly checks that Conch stored the smallest manifest and nothing more.
+func exactly(t *testing.T, stored string, channel int64) {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal([]byte(stored), &m); err != nil {
+		t.Fatalf("%v in %s", err, stored)
+	}
+	if inner, ok := m["manifest"].(map[string]any); ok {
+		m = inner
+	}
+	for field, want := range map[string]string{
+		"capabilities": `["messages.read","messages.post"]`,
+		"channels":     fmt.Sprintf(`[{"channel_id":%d,"permissions":["read","post"]}]`, channel),
+		"rate_limits":  `[{"capability":"messages.post","max":20,"window_seconds":60}]`,
+	} {
+		if got, err := json.Marshal(m[field]); err != nil || string(got) != want {
+			t.Errorf("%s: %s, want %s", field, got, want)
+		}
+		delete(m, field)
+	}
+	if _, ok := m["admin"]; ok {
+		t.Error("it may administer the server")
+	}
 }
