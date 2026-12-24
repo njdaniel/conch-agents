@@ -200,21 +200,23 @@ func (brokenBudget) Reserve(int64, int64, int64) (bool, error) { return true, co
 func (brokenBudget) Settle(int64, int64, int64) error          { return core.StateUnavailable }
 
 func TestProviderIsLeftAloneWhenItAsks(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		p := mock.New(mock.Step{Err: &core.ProviderError{Kind: core.ProviderRateLimited, RetryAfter: 30 * time.Second}}, mock.Step{Text: "pong"})
-		m := budgeted(t, p, state.NewMemoryBudget(), 100)
-		_, _ = m.Chat(context.Background(), ask)
-		time.Sleep(20 * time.Second)
-		_, err := m.Chat(context.Background(), ask)
-		wantLimited(t, err, 10*time.Second)
-		if n := len(p.Requests()); n != 1 {
-			t.Errorf("%d calls", n)
-		}
-		time.Sleep(10 * time.Second)
-		if _, err := m.Chat(context.Background(), ask); err != nil {
-			t.Error(err)
-		}
-	})
+	for _, kind := range []core.ProviderErrorKind{core.ProviderRateLimited, core.ProviderUnavailable} {
+		synctest.Test(t, func(t *testing.T) {
+			p := mock.New(mock.Step{Err: &core.ProviderError{Kind: kind, RetryAfter: 30 * time.Second}}, mock.Step{Text: "pong"})
+			m := budgeted(t, p, state.NewMemoryBudget(), 100)
+			_, _ = m.Chat(context.Background(), ask)
+			time.Sleep(20 * time.Second)
+			_, err := m.Chat(context.Background(), ask)
+			wantLimited(t, err, 10*time.Second)
+			if n := len(p.Requests()); n != 1 {
+				t.Errorf("%v: %d calls", kind, n)
+			}
+			time.Sleep(10 * time.Second)
+			if _, err := m.Chat(context.Background(), ask); err != nil {
+				t.Errorf("%v: %v", kind, err)
+			}
+		})
+	}
 }
 
 // The agent dies during a model call. After a restart that call still counts.

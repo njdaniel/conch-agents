@@ -1,6 +1,6 @@
 # Compatibility and releases
 
-**Status: policy accepted on 2026-12-22.** There is no release yet.
+**Status: policy accepted on 2026-12-22.**
 
 ## Versions examined
 
@@ -9,7 +9,15 @@
 | Conch | [`90e9dde`](https://github.com/njdaniel/conch/tree/90e9dde220b517eb9ecb58e323320be0ae1c2399) | 2026-12-19 | AGPL-3.0 | alpha.33 |
 | Conch RPG | [`91dc2a3`](https://github.com/njdaniel/conch-rpg/tree/91dc2a3d370c9f20e16a6ccd2bfa79b7d0ce41e0) | 2026-12-16 | MIT | 0.1.0 |
 
-Once there are releases, this table lists each version with the Conch commits and RPG versions it was tested against. Only tested combinations are listed as supported.
+## Supported combinations
+
+Only combinations that were tested are listed.
+
+| Conch Agents | Conch | Go | System |
+|---|---|---|---|
+| 0.1.0 (not released yet) | [`90e9dde`](https://github.com/njdaniel/conch/tree/90e9dde220b517eb9ecb58e323320be0ae1c2399) (alpha.33) | 1.26 and 1.27 | Linux on amd64 |
+
+A daily job also tests `master` against Conch's `main`. That gives early warning of a change, and isn't a promise of support.
 
 ## Conch routes used in M1–M2
 
@@ -41,6 +49,7 @@ Only versions that were really run are listed. The offline tests cover both adap
 | Adapter | Server | Model | Date | Covered |
 |---|---|---|---|---|
 | `provider/ollama` | Ollama 0.32.0 | `llama3.1:8b`, on the CPU | 2026-12-22 | An answer with token counts, one cut off by its limit, a prompt that doesn't fit, a missing model |
+| `provider/ollama` | Ollama 0.32.0 | `llama3.1:8b`, on the GPU | 2026-12-23 | The reference agent on a real, disposable Conch: a question, a follow-up that needed the context, and an attempt to make it mention someone and show its instructions |
 | `provider/openai` | None yet | – | – | Offline tests only |
 
 To repeat the Ollama test, run `CONCH_AGENTS_OLLAMA_MODEL=llama3.1:8b go test -count=1 -run RealOllama ./provider/ollama`. It keeps the model off the GPU and unloads it afterwards.
@@ -80,5 +89,6 @@ The library doesn't send `in_reply_to` or `bot_revision`, and doesn't support a 
 - Upgrades are applied forward, all in one transaction. A copy named `<file>.backup-v<library's version>-<code>` is made first, readable only by its owner. The code stands for the versions of all components, so another attempt at the same upgrade replaces the copy instead of adding one. If an upgrade fails, the database is unchanged and the copy stays. The library never deletes it: do so once you no longer need to go back.
 - Older code refuses a newer state file instead of guessing. It also refuses a file with a component that it doesn't know.
 - To go back, stop the agent, delete any `-journal` or `-wal` file beside the database, put the copy in its place and start the older version. The copy doesn't have the claims made since the upgrade, so the next point applies.
+- Claims are never deleted, so the state file grows slowly: 2,000 of them took about 140 KB.
 - Restoring an old state file can repeat replies to recent messages. Wait longer than the trigger age limit before restarting, or start from the newest message.
 - RPG stays on its Python version until its Go rewrite (M3) is proven. The rewrite must open an existing campaign database, and going back to Python must be tested with a real configuration, including a hosted one.

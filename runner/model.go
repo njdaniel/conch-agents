@@ -107,7 +107,7 @@ func (m *Model) Chat(ctx context.Context, r core.ChatRequest) (core.ChatResponse
 	a, err := m.c.Provider.Chat(ctx, r)
 	if err != nil {
 		var failed *core.ProviderError
-		if errors.As(err, &failed) && failed.Kind == core.ProviderRateLimited {
+		if errors.As(err, &failed) && (failed.Kind == core.ProviderRateLimited || failed.RetryAfter > 0) {
 			m.hold(core.Backoff(1, failed.RetryAfter))
 		}
 		m.log.Warn("model call failed", "code", code(err), "tokens", reserved)

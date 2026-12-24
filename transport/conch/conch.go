@@ -606,8 +606,8 @@ func refusal(res boundedhttp.Response) error {
 		return fail(core.TransportUnauthorized)
 	case s == http.StatusTooManyRequests:
 		return &core.TransportError{Kind: core.TransportRateLimited, RetryAfter: res.RetryAfter}
-	case s >= 500:
-		return fail(core.TransportUnavailable)
+	case s >= 500: // a proxy may say how long too
+		return &core.TransportError{Kind: core.TransportUnavailable, RetryAfter: res.RetryAfter}
 	case strings.HasPrefix(w.Code, "bot_"):
 		return fail(core.TransportBotProfile)
 	case w.Code == "channel_not_found":

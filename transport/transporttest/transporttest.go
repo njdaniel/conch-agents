@@ -808,9 +808,11 @@ func recreated(t *testing.T, w *world) {
 	for _, id := range []int64{w.agentID, w.witnessID, w.alice} {
 		w.conch.Join(second, id)
 	}
-	w.conch.Grant(w.agentID, second, "read", "post")
 	w.conch.Grant(w.witnessID, second, "read", "post")
 	w.conch.Post(second, w.alice, core.ChannelAudience, "in the second channel")
+	// Being refused in the new channel says nothing about the old one.
+	wantAll(t, calls(w.agent, trigger), core.TransportScopeChanged)
+	w.conch.Grant(w.agentID, second, "read", "post")
 
 	// The old scope must reach neither channel through the reused name.
 	check := func() {

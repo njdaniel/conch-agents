@@ -1,6 +1,6 @@
 # Security and threat model
 
-**Status: accepted on 2026-12-22.** The framework controls for Milestone 1 are built, and [section 9](#9-tests-for-each-control) names their tests. The transport and the reference agent are also tested against a real, disposable Conch. Nothing is released. Conch's controls exist today unless marked *planned*.
+**Status: accepted on 2026-12-22.** The framework controls for Milestone 1 are built, and [section 9](#9-tests-for-each-control) names their tests. The transport and the reference agent are also tested against a real, disposable Conch. Conch's controls exist today unless marked *planned*.
 
 Conch's own model for profiled bots is in its [chatbot threat model](https://github.com/njdaniel/conch/blob/90e9dde220b517eb9ecb58e323320be0ae1c2399/docs/design/server-chatbots-threat-model.md). This page covers ordinary agents, which is what Conch Agents uses first.
 
@@ -177,17 +177,18 @@ Framework controls that apply to Milestone 1. Rows with no Milestone 1 test say 
 |---|---|---|
 | T1 | Nonce envelope, tag removal, fixed rules | `core`: `TestInjectionCorpus`, `TestPromptLayout`, `TestRemoveTags`, `TestLookalikesHaveOneMeaning`, `TestSafetyRulesCantBeRemoved`, `TestNewPromptRefuses`, `FuzzBuild`, `FuzzRemoveTags`; `runner`: `TestPromptNonceIsNew` |
 | T1 | Output can't mention people, and is cleaned and capped | `core`: `TestCleanReply`, `TestCleanReplyAgainstConchMentions`, `TestCleanTextDropsInvisible`, `TestCutReplySaysSo`, `FuzzCleanReply`; `runner`: `TestAnswersOnceInTheThread`, `TestAnswerAtTheLengthLimitSaysSo` |
-| T2 | One invocation stays in one scope | `core`: `TestScopesNeverMix`, `TestScopeKey`; `runner`: `TestPromptHoldsOnlyWhatTheAskerCanSee`; `state/statetest`: `Run`; `transport/memory`: `TestTwoCommunitiesReuseIDs` |
+| T2 | One invocation stays in one scope | `core`: `TestScopesNeverMix`, `TestScopeKey`; `state/sqlite`: `TestScopesOfOthersAreRefused`; `runner`: `TestPromptHoldsOnlyWhatTheAskerCanSee`; `state/statetest`: `Run`; `transport/memory`: `TestTwoCommunitiesReuseIDs` |
 | T2 | History bound, guests, people who left | `core`: `TestCanSee`, `TestHistoryBound`, `TestBoundContext`; `runner`: `TestPromptHoldsOnlyWhatTheAskerCanSee`, `TestPromptForSomebodyWhoLeft`, `TestAgentGetsBoundedContext` |
 | T2 | Recreated and renamed channels | `runner`: `TestRefusalsEndTheAgent`, `TestMessageOfAnotherChannelEndsThisOne`, `TestNewestMessageOfAnotherChannelIsRefused`; `state/sqlite`: `TestRenamedChannelKeepsItsState`, `TestOpenRefusesAnotherOwner` |
 | T3 | Only an agent's credential starts, and it stays the same one | `runner`: `TestOnlyAnAgentsCredentialStarts`, `TestIdentityIsCheckedAgain`, `TestAnotherIdentityEndsTheAgent` |
-| T3 | No call to an admin or approval route | `core.Transport` has no such method. `transport/conch`: `TestSuite` compares the routes called with the allowlist. The test helper `livetest` does use admin routes, only on servers that it started itself |
+| T3 | No call to an admin or approval route | `core.Transport` has no such method. `transport/conch`: `TestSuite` compares the routes called with the allowlist. The test helper `internal/livetest` does use admin routes, only on servers that it started itself |
 | T4 | Models get no tools | `core.ChatRequest` has no field for them |
 | T5, T7 | No text, name, prompt or key in logs or state | `runner`: `TestNoTextOrSecretIsLoggedOrStored`; `core`: `TestTextIsNotPrinted`, `TestPromptTypesPrintNoText`, `TestErrorsCannotHoldText`; `state/sqlite`: `TestNoTextIsStored`; `secret`: `TestSecretIsRedacted`, `TestReflectionFindsNoText` |
 | T6 | Hostile provider responses | `internal/boundedhttp`: `TestEndlessBodyStopsAtLimit`, `TestDeadlineCoversDripping`, `TestMalformedAnswers`, `TestCompressedBodyIsNotExpanded`, `TestRedirectsAreNotFollowed`; `provider`: `TestFailures` |
 | T6 | A revoked credential stops the agent | `runner`: `TestRefusalsEndTheAgent`, `TestRefusedCredentialEndsEveryChannel` |
-| T2 | A reply reaches only the audience of the question | `transport/transporttest`: `replyNeverWidens`, `whisperReaderLeft`, run by `TestSuite` in `transport/conch` and `transport/memory`, and against a real Conch by `TestLive` in `livetest` |
+| T2 | A reply reaches only the audience of the question | `transport/transporttest`: `replyNeverWidens`, `whisperReaderLeft`, run by `TestSuite` in `transport/conch` and `transport/memory`, and against a real Conch by `TestLive` in `internal/livetest` |
 | T2, T6 | Answers from Conch that are malformed, unknown or about another channel | `transport/conch`: `TestStrangeMessages`, `TestUnknownAudience`, `TestStrangePages`, `TestStrangeLists`, `TestEmptyPageOfAnotherChannel`, `TestRefusals` |
+| T9 | An answer that a read limit stops after the claim is not posted later | `transport/conch`: `TestReadLimitAfterTheClaim` |
 | T9 | A doubtful answer doesn't count as a missing message, and an answer goes only to the message it was written for | `transport/conch`: `TestDoubtfulAnswersAreNotNotFound`, `TestReplyToAnotherMessageWithTheSameID` |
 | T10 | One message, or one hostile answer, can't block a channel or use up memory | `transport/conch`: `TestDeepPayload`, `FuzzFlatten`, `TestHugeMessages`, `TestSlowPagesShrink`, `TestRunnerGetsPastSlowPages`, `TestManyTinyItems` |
 | T7 | Secret files, and keys kept to one host | `secret`: `TestFilePermissions`, `TestPermissionsAreOfTheOpenedFile`; `provider/openai`: `TestRedirectKeepsTheKey`, `TestTraceCannotSeeTheKey`; `transport/conch`: `TestPlainHTTPStaysLocal`, `TestRedirectKeepsTheToken`, `TestTraceCannotSeeTheToken`, `TestNothingPrintsTheToken` |
@@ -195,7 +196,9 @@ Framework controls that apply to Milestone 1. Rows with no Milestone 1 test say 
 | T9 | At most one reply, across crashes and lost answers | `runner`: `TestCrashAtEveryStep`, `TestLostReplyIsNotPostedAgain`, `TestFailureAfterTheClaimIsFinal`, `TestStrangePages`, `TestNoClaimDuringShutdown`; `state/sqlite`: `TestKilledAtEveryStep`, `TestKilledAtAnyMoment` |
 | T9 | Edited and removed messages are read again before the claim | `runner`: `TestMessageThatChangedWhileItWaited`, `TestMessageIsReadAgain`, `TestFailedRootLookupIsRetried` |
 | T9 | Channel history that went backwards, and answers that only look like it | `runner`: `TestHistoryWentBack`, `TestRestoredToAnEmptyChannel`, `TestRestoredToAfterTheCursor`, `TestStaleAnswerKeepsTheClaims`, `TestNothingIsTakenInWhileTheHistoryIsUnchecked`, `TestEmptyChannelKeepsTheClaims` |
-| T9 | One process per state file | `state/sqlite`: `TestSecondProcessIsRefused`, `TestLostConnectionEndsTheStore`, `TestHardLinkIsRefused`, `TestUndurableDatabaseIsRefused` |
+| T9 | One process per state file | `state/sqlite`: `TestSecondProcessIsRefused`, `TestLostConnectionEndsTheStore`, `TestHardLinkIsRefused`, `TestReplacedFileStopsClaims`, `TestAbandonedTransactionIsRolledBack` |
+| T9 | A claim survives a power cut and tampering | `state/sqlite`: `TestOwnFileIsDurable`, `TestUndurableDatabaseIsRefused`, `TestTriggers` (the settings; no test cuts the power) |
+| T7 | The state file is private, and a file of something else is left alone | `state/sqlite`: `TestFileIsPrivate`, `TestRefusedFileIsUnchanged` |
 | T10 | Limits on work, rate and size | `core`: `TestLimitsAreRequired`, `TestRateWindow`, `TestBackoff`; `runner`: `TestLimitsOnMessages`, `TestConcurrencyLimit`, `TestRetryAfterIsHonoured`, `TestProviderIsLeftAloneWhenItAsks` |
 | T10 | Daily token cap | `core`: `TestChargeTokens`, `TestDay`; `state/statetest`: `RunBudget`; `state/sqlite`: `TestBudgetSurvivesARestart`; `runner`: `TestDailyTokensWithConcurrentCalls`, `TestDailyTokensSurviveARestart`, `TestCallOverMidnight`, `TestFailedCallStaysCharged`, `TestUnderreportedUsageIsCharged` |
 | T10 | People can stop work, and shutdown ends it | `core`: `TestCommand`, `TestMayStop`; `runner`: `TestStopWhileTheModelIsRunning`, `TestStopOnTheSamePageComesFirst`, `TestWhoCanStop`, `TestStopJustBeforePosting`, `TestStopAfterTheClaim`, `TestStopIsNotHeldUp`, `TestStopFoundAheadCoversTheRestOfThePage`, `TestStopWithoutTheMemberList`, `TestStopBySomebodyWhoLeft`, `TestShutdownAndDeadlineCancelWork` |

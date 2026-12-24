@@ -115,6 +115,9 @@ func (s *Store) setUp(cfg Config, components []Component) error {
 			return s.reduce(err)
 		}
 	}
+	if err := s.adopt(); err != nil {
+		return err
+	}
 	if pending && !empty {
 		if err := s.backUp(have); err != nil {
 			return err

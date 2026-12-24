@@ -1,4 +1,5 @@
-// Package mock is a model for tests. It uses no network and no randomness.
+// Package mock is a model for tests. It uses no network and no randomness, and
+// keeps every request in memory.
 package mock
 
 import (

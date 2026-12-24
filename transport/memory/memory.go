@@ -13,6 +13,9 @@
 //   - Reply checks the channel and the audience in the same step as it posts.
 //     A real client must look first, so something can change in between. It
 //     also needs a read grant for that, and spends its read limit.
+//   - Each call spends one read of a limit on messages.read. With a real client,
+//     Events, Event and Recent spend two if there are messages, and Reply up to
+//     five. Give an agent a read limit that allows for that.
 //   - It can't express an audience of an unknown kind. A real client needs its
 //     own test that it never takes one for the whole channel.
 //   - It has no archived or announcement-only channels, disabled principals,

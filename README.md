@@ -1,12 +1,12 @@
 # Conch Agents
 
-A planned library for building AI agents that take part in [Conch](https://github.com/njdaniel/conch), the self-hosted chat and voice platform.
+A library for building AI agents that take part in [Conch](https://github.com/njdaniel/conch), the self-hosted chat and voice platform.
 
-**Status: early development.** Nothing is released. A client for a real Conch server exists (`transport/conch`), and is tested against a disposable real one. So is the first complete agent, `examples/reference`. It is written in Go.
+**Status: early development.** Before 1.0, any minor version may change the API; the [changelog](CHANGELOG.md) lists each one. A client for a real Conch server exists (`transport/conch`), and is tested against a disposable real one. So is the first complete agent, `examples/reference`. It is written in Go.
 
 ## What it is for
 
-Every Conch agent has to solve the same problems: knowing when it was addressed, replying once, calling a model within limits, keeping secrets out of logs, and not leaking one channel into another. Conch Agents would solve these once, so an application can concentrate on what it does.
+Every Conch agent has to solve the same problems: knowing when it was addressed, replying once, calling a model within limits, keeping secrets out of logs, and not leaking one channel into another. Conch Agents solves these once, so an application can concentrate on what it does.
 
 | Application | Role | Status |
 |---|---|---|
@@ -51,6 +51,7 @@ To run an agent on your own Conch server, follow [Setting up the reference agent
 - [Architecture](docs/ARCHITECTURE.md): what exists, what would be shared, and who is responsible for what
 - [Security](docs/SECURITY.md): threat model and required controls
 - [Roadmap](docs/ROADMAP.md): milestones and issues
+- [Changelog](CHANGELOG.md): what each version has, and its known limits
 - [Compatibility](docs/COMPATIBILITY.md): Conch versions, releases and rollback
 - [Go vs Python benchmark](docs/benchmarks/go-vs-python.md): what was measured before Go was chosen
 - [Reference agent's cost](docs/benchmarks/reference-agent.md): time, processor and memory use

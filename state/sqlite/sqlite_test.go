@@ -229,9 +229,15 @@ func TestReplacedFileStopsClaims(t *testing.T) {
 	if fresh, err := s.Claim(general, 2, 0); fresh || err != core.StateMismatch {
 		t.Errorf("deleted: %v, %v", fresh, err)
 	}
+	if reserved, err := s.Reserve(1, 1, 10); reserved || err != core.StateMismatch {
+		t.Errorf("tokens of a deleted file: %v, %v", reserved, err)
+	}
 	mustOpen(t, path, testConfig())
 	if fresh, err := s.Claim(general, 2, 0); fresh || err != core.StateMismatch {
 		t.Errorf("replaced: %v, %v", fresh, err)
+	}
+	if reserved, err := s.Reserve(1, 1, 10); reserved || err != core.StateMismatch {
+		t.Errorf("tokens of a replaced file: %v, %v", reserved, err)
 	}
 }
 
@@ -291,6 +297,52 @@ func TestDamagedAndForeignFiles(t *testing.T) {
 	wantOpenError(t, "", testConfig(), core.StateUnavailable)
 	wantOpenError(t, dir, testConfig(), core.StateUnavailable)
 	wantOpenError(t, filepath.Join(dir, "missing", "state.db"), testConfig(), core.StateUnavailable)
+}
+
+// A wrong path must not change another program's file, or another agent's.
+func TestRefusedFileIsUnchanged(t *testing.T) {
+	dir := t.TempDir()
+	theirs := filepath.Join(dir, "theirs.db")
+	db := openDB(t, "file:"+filepath.ToSlash(theirs)+"?_pragma=journal_mode(WAL)")
+	execSQL(t, db, `CREATE TABLE theirs (x)`)
+	text := filepath.Join(dir, "notes.txt")
+	if err := os.WriteFile(text, []byte(strings.Repeat("a plain text file\n", 1000)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	agent := filepath.Join(dir, "agent.db")
+	other := testConfig()
+	other.AgentID++
+	mustClose(t, mustOpen(t, agent, other))
+
+	refused := func(name, path string, want error) {
+		t.Helper()
+		if err := os.Chmod(path, 0o664); err != nil {
+			t.Fatal(err)
+		}
+		look := func() (string, os.FileMode) {
+			b, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			info, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return string(b), info.Mode()
+		}
+		bytesBefore, modeBefore := look()
+		wantOpenError(t, path, testConfig(), want)
+		if b, mode := look(); b != bytesBefore || mode != modeBefore {
+			t.Errorf("%s: the bytes changed: %v; the mode was %v and is %v", name, b != bytesBefore, modeBefore, mode)
+		}
+	}
+	refused("in use", theirs, core.StateLocked)
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	refused("write-ahead log", theirs, core.StateMismatch)
+	refused("text", text, core.StateCorrupt)
+	refused("another agent's", agent, core.StateMismatch)
 }
 
 func TestInvalidConfig(t *testing.T) {
