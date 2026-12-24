@@ -38,7 +38,9 @@ const (
 	TooLarge
 	BadResponse // the answer wasn't valid HTTP, or was cut short
 	UnknownHost // the name has no address, or couldn't be looked up
-	// NotConnected means that there was no connection, so nothing was sent.
+	// NotConnected means that there was no connection, even if that took all of
+	// Options.Timeout, so nothing was sent. If the caller's own deadline passed
+	// first, it is Timeout.
 	NotConnected
 )
 
@@ -151,6 +153,7 @@ func (c *Client) Do(ctx context.Context, method, rawURL string, header http.Head
 	if !ok {
 		return Response{}, InvalidRequest
 	}
+	caller := ctx
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 
@@ -170,7 +173,7 @@ func (c *Client) Do(ctx context.Context, method, rawURL string, header http.Head
 	res, err := c.transport.RoundTrip(req)
 	if err != nil {
 		e := reduce(ctx, err, answered.Load())
-		if e == Unavailable && !connected.Load() {
+		if !connected.Load() && (e == Unavailable || e == Timeout && caller.Err() == nil) {
 			e = NotConnected
 		}
 		return Response{}, e

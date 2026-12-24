@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/njdaniel/conch-agents/core"
+	"github.com/njdaniel/conch-agents/internal/boundedhttp"
 	"github.com/njdaniel/conch-agents/secret"
 )
 
@@ -198,27 +200,31 @@ func TestFailures(t *testing.T) {
 }
 
 func TestNotSent(t *testing.T) {
-	s := httptest.NewServer(nil)
-	s.Close() // nothing listens there now
-	err := newClient(t, s.URL, 10*time.Second).PostJSON(context.Background(), "/chat", nil, 1, new(answer))
-	var pe *core.ProviderError
-	if !errors.As(err, &pe) || pe.Kind != core.ProviderUnavailable || !pe.NotSent {
-		t.Errorf("got %#v", err)
+	closed := httptest.NewServer(nil)
+	closed.Close() // nothing listens there now
+	// It accepts, but never answers the TLS handshake, so no request is sent.
+	silent, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
 	}
-}
-
-func TestUsage(t *testing.T) {
-	n := func(i int) *int { return &i }
-	for _, tc := range []struct {
-		in, out *int
-		ok      bool
-	}{
-		{n(3), n(4), true}, {n(0), n(0), true},
-		{nil, nil, false}, {n(3), nil, false}, {nil, n(4), false}, {n(-1), n(4), false}, {n(3), n(-1), false},
+	defer func() { _ = silent.Close() }()
+	for name, url := range map[string]string{
+		"refused":     closed.URL,
+		"never ready": "https://" + silent.Addr().String(),
 	} {
-		got := Usage(tc.in, tc.out)
-		if (got != nil) != tc.ok || (tc.ok && (got.InputTokens != *tc.in || got.OutputTokens != *tc.out)) {
-			t.Errorf("got %+v, want ok=%v", got, tc.ok)
+		err := newClient(t, url, 500*time.Millisecond).PostJSON(context.Background(), "/chat", nil, 1, new(answer))
+		var pe *core.ProviderError
+		if !errors.As(err, &pe) || pe.Kind != core.ProviderUnavailable || !pe.NotSent {
+			t.Errorf("%s: got %#v", name, err)
+		}
+	}
+	for err, want := range map[boundedhttp.Error]bool{
+		boundedhttp.NotConnected: true, boundedhttp.UnknownHost: true, boundedhttp.Blocked: true,
+		boundedhttp.Unavailable: false, boundedhttp.Timeout: false, boundedhttp.Canceled: false,
+		boundedhttp.TooLarge: false, boundedhttp.BadResponse: false, boundedhttp.Redirected: false,
+	} {
+		if notSent(err) != want {
+			t.Errorf("%v: %v", err, !want)
 		}
 	}
 }

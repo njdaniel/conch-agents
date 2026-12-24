@@ -180,7 +180,8 @@ func unbroken(recent []core.Event, id int64) []core.Event {
 
 // postPause is how long not to ask the model in a channel after Conch refused a
 // post to it. Until that is allowed again, people's messages would go to the
-// model for nothing.
+// model for nothing. Conch allows whispers and nets separately, so they neither
+// start a pause nor heed one.
 const postPause = time.Minute
 
 // answer does everything after the claim. Whatever goes wrong is final.
@@ -225,12 +226,11 @@ func (c *channel) answer(ctx context.Context, it *item, p prepared) (core.Outcom
 	id, err := call(ctx, func(ctx context.Context) (int64, error) {
 		return c.r.c.Connection.transport.Reply(ctx, p.event, core.Reply{Text: text})
 	})
-	if wide {
+	if wide && err == nil {
 		c.noPostUntil = time.Time{}
-		if errors.Is(err, core.TransportForbidden) {
-			c.noPostUntil = time.Now().Add(postPause)
-			c.log.Error("not allowed to post", "event", p.event.ID, "pause", postPause)
-		}
+	} else if wide && errors.Is(err, core.TransportForbidden) {
+		c.noPostUntil = time.Now().Add(postPause)
+		c.log.Error("not allowed to post", "event", p.event.ID, "pause", postPause)
 	}
 	if err != nil {
 		return core.OutcomeFailed, 0, code(err)

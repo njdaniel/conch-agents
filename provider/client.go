@@ -54,8 +54,7 @@ func (c *Client) PostJSON(ctx context.Context, path string, header http.Header, 
 
 	res, err := c.http.Do(withoutValues{ctx}, http.MethodPost, c.endpoint.url+path, h, body)
 	if err != nil {
-		return &core.ProviderError{Kind: failureKind(err), NotSent: errors.Is(err, boundedhttp.NotConnected) ||
-			errors.Is(err, boundedhttp.UnknownHost) || errors.Is(err, boundedhttp.Blocked)}
+		return &core.ProviderError{Kind: failureKind(err), NotSent: notSent(err)}
 	}
 	if res.Status >= 400 {
 		return &core.ProviderError{Kind: statusKind(res.Status), RetryAfter: res.RetryAfter}
@@ -71,6 +70,13 @@ func (c *Client) PostJSON(ctx context.Context, path string, header http.Header, 
 type withoutValues struct{ context.Context }
 
 func (withoutValues) Value(any) any { return nil }
+
+// notSent reports whether the request certainly never left: there was no
+// connection to send it on.
+func notSent(err error) bool {
+	return errors.Is(err, boundedhttp.NotConnected) || errors.Is(err, boundedhttp.UnknownHost) ||
+		errors.Is(err, boundedhttp.Blocked)
+}
 
 func failureKind(err error) core.ProviderErrorKind {
 	switch {

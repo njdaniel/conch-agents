@@ -901,12 +901,13 @@ func TestReplyTooLarge(t *testing.T) {
 
 func TestFailuresAreToldApart(t *testing.T) {
 	for in, want := range map[boundedhttp.Error]core.TransportErrorKind{
-		boundedhttp.UnknownHost: core.TransportUnknownHost,
-		boundedhttp.Blocked:     core.TransportBlocked,
-		boundedhttp.Unavailable: core.TransportUnavailable,
-		boundedhttp.Timeout:     core.TransportTimeout,
-		boundedhttp.Canceled:    core.TransportTimeout,
-		boundedhttp.Redirected:  core.TransportBadResponse,
+		boundedhttp.UnknownHost:  core.TransportUnknownHost,
+		boundedhttp.Blocked:      core.TransportBlocked,
+		boundedhttp.Unavailable:  core.TransportUnavailable,
+		boundedhttp.NotConnected: core.TransportUnavailable,
+		boundedhttp.Timeout:      core.TransportTimeout,
+		boundedhttp.Canceled:     core.TransportTimeout,
+		boundedhttp.Redirected:   core.TransportBadResponse,
 	} {
 		wantKind(t, transportError(in), want)
 	}

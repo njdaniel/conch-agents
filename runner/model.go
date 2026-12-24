@@ -82,7 +82,8 @@ func (m *Model) Identity() core.ProviderIdentity { return m.identity }
 // is lowered.
 //
 // After a failure that may pass, the provider is left alone for a second, and for
-// longer each time in a row, up to a minute or what it asked for. A call waits
+// longer each time in a row, up to a minute or what it asked for. After a timeout
+// it is always about a second. A call waits
 // for a few seconds, and is ProviderRateLimited if that isn't enough.
 // A failed call stays charged in full, unless the provider certainly never got it.
 func (m *Model) Chat(ctx context.Context, r core.ChatRequest) (core.ChatResponse, error) {
@@ -171,10 +172,18 @@ func (m *Model) failed(e core.ProviderError) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := time.Now()
-	if !now.Before(m.notBefore) {
-		m.failures++
+	var pause time.Duration
+	if e.Kind == core.ProviderTimeout && e.RetryAfter <= 0 {
+		// One person's slow question can cause it, so it must not add up to a
+		// long pause for everyone. It has already taken a whole time limit.
+		pause = core.Backoff(1, 0)
+	} else {
+		if !now.Before(m.notBefore) {
+			m.failures++
+		}
+		pause = core.Backoff(m.failures, e.RetryAfter)
 	}
-	if until := now.Add(core.Backoff(m.failures, e.RetryAfter)); until.After(m.notBefore) {
+	if until := now.Add(pause); until.After(m.notBefore) {
 		m.notBefore = until
 	}
 }

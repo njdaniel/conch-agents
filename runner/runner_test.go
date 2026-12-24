@@ -867,3 +867,73 @@ func TestNoModelCallsWithoutLeaveToPost(t *testing.T) {
 		w.wantStopped(stop, nil)
 	})
 }
+
+// Conch allows whispers separately, so a refusal of one kind says nothing about
+// the other.
+func TestWhispersAndThePostPause(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		w.rules.Whispers = true
+		whisper, err := core.WhisperAudience(w.ana, w.bot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var refuse atomic.Bool
+		w.wrap = func(tr core.Transport) core.Transport {
+			return hookedTransport{Transport: tr, h: hooks{before: func(op string) error {
+				if op == "reply" && refuse.Load() {
+					return &core.TransportError{Kind: core.TransportForbidden}
+				}
+				return nil
+			}}}
+		}
+		w.server.Grant(w.bot, w.lab, "read", "post", "whisper", "whisper_agent")
+		stop := w.start()
+		ask := func(audience core.Audience, refused bool) int {
+			refuse.Store(refused)
+			id := w.server.Post(w.lab, w.ana, audience, "@bot hi")
+			settle(5 * time.Second)
+			return len(w.replies(id))
+		}
+		if ask(whisper, true) != 0 || ask(core.ChannelAudience, false) != 1 {
+			t.Error("a refused whisper kept the channel from an answer")
+		}
+		if ask(core.ChannelAudience, true) != 0 || ask(whisper, false) != 1 {
+			t.Error("a refused post kept a whisper from an answer")
+		}
+		if ask(core.ChannelAudience, false) != 0 {
+			t.Error("a whisper ended the channel's pause")
+		}
+		w.wantStopped(stop, nil)
+	})
+}
+
+// Only a post that succeeds shows that posting is allowed again.
+func TestOtherFailureKeepsThePostPause(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		p := mock.New()
+		w.provider = p
+		kind := core.TransportForbidden
+		w.wrap = func(tr core.Transport) core.Transport {
+			return hookedTransport{Transport: tr, h: hooks{before: func(op string) error {
+				if op == "reply" {
+					return &core.TransportError{Kind: kind}
+				}
+				return nil
+			}}}
+		}
+		stop := w.start()
+		w.say("@bot hi")
+		settle(5 * time.Second)
+		kind = core.TransportNotFound // the question was deleted meanwhile
+		w.say("@bot model")
+		settle(5 * time.Second)
+		w.say("@bot hi")
+		settle(5 * time.Second)
+		if n := len(p.Requests()); n != 1 {
+			t.Errorf("%d model calls, want 1", n)
+		}
+		w.wantStopped(stop, nil)
+	})
+}
