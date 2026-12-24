@@ -18,7 +18,8 @@ type Limits struct {
 	// above what the model's output limit allows.
 	ReplyBytes int
 	// HandleTimeout is for one whole Agent.Handle. It must cover loading the
-	// model, which can take longer than the answer.
+	// model, which can take longer than the answer. Make it some seconds longer
+	// than the provider's own limit, which then passes first.
 	HandleTimeout time.Duration
 }
 

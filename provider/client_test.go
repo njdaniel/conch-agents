@@ -228,3 +228,19 @@ func TestNotSent(t *testing.T) {
 		}
 	}
 }
+
+func TestUsage(t *testing.T) {
+	n := func(i int) *int { return &i }
+	for _, tc := range []struct {
+		in, out *int
+		ok      bool
+	}{
+		{n(3), n(4), true}, {n(0), n(0), true},
+		{nil, nil, false}, {n(3), nil, false}, {nil, n(4), false}, {n(-1), n(4), false}, {n(3), n(-1), false},
+	} {
+		got := Usage(tc.in, tc.out)
+		if (got != nil) != tc.ok || (tc.ok && (got.InputTokens != *tc.in || got.OutputTokens != *tc.out)) {
+			t.Errorf("got %+v, want ok=%v", got, tc.ok)
+		}
+	}
+}

@@ -150,7 +150,9 @@ func run(ctx context.Context, args []string, logs io.Writer) (err error) {
 
 	// 3. Put the model inside its limits.
 	limits := core.DefaultLimits()
-	limits.HandleTimeout = s.timeout
+	// The model's own limit has to pass first. Only then is it known whether the
+	// call was connected at all, and one that wasn't costs no tokens.
+	limits.HandleTimeout = s.timeout + 10*time.Second
 	const outputTokens = 512
 	model, err := runner.NewModel(runner.ModelConfig{
 		Provider: chat, Budget: store,
