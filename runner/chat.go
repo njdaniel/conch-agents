@@ -30,8 +30,9 @@ func (a ChatAgent) Handle(ctx context.Context, in core.Invocation) (core.Result,
 	}
 	var nonce [16]byte
 	_, _ = rand.Read(nonce[:]) // it never fails: the program would end instead
+	tag := hex.EncodeToString(nonce[:])
 	r, err := a.Prompt.Build(core.PromptInput{
-		Nonce:      hex.EncodeToString(nonce[:]),
+		Nonce:      tag,
 		Asker:      in.Trigger.Author,
 		Invocation: in,
 	})
@@ -43,6 +44,7 @@ func (a ChatAgent) Handle(ctx context.Context, in core.Invocation) (core.Result,
 	if err != nil {
 		return core.Result{}, err
 	}
+	answer.Text = core.RemoveNonce(answer.Text, tag)
 	if strings.TrimSpace(answer.Text) == "" {
 		return core.Result{}, nil
 	}

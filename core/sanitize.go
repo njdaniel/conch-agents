@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -207,6 +208,79 @@ func tagTail(s string) int {
 		}
 	}
 	return len(s)
+}
+
+// RemoveNonce takes a prompt's nonce, and any tag around it, out of the answer to
+// that prompt. Models sometimes repeat them. Case, lookalike characters, and
+// anything but letters and digits in between make no difference. Text without
+// the nonce isn't changed. If only punctuation would be left, nothing is.
+func RemoveNonce(text, nonce string) string {
+	if !strongNonce(nonce) {
+		return text
+	}
+	// What is left on both sides could make up the nonce again.
+	for range 8 {
+		cut := cutNonce(text, nonce)
+		if cut == text {
+			return text
+		}
+		text = cut
+		if !strings.ContainsFunc(text, func(r rune) bool {
+			return unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.Is(unicode.So, r)
+		}) {
+			return ""
+		}
+	}
+	return "" // no accident
+}
+
+func cutNonce(text, nonce string) string {
+	// The letters and digits as they look, and where each one starts and ends.
+	var letters []byte
+	var starts, ends []int
+	for i, r := range text {
+		c := fold(r)
+		plain := c >= 'a' && c <= 'z' || c >= '0' && c <= '9'
+		if !plain && !unicode.IsLetter(r) && !unicode.IsNumber(r) {
+			continue
+		}
+		if !plain {
+			c = 0
+		}
+		_, size := utf8.DecodeRuneInString(text[i:]) // a broken byte takes one
+		letters, starts, ends = append(letters, c), append(starts, i), append(ends, i+size)
+	}
+	nonce = strings.Map(func(r rune) rune { return rune(fold(r)) }, nonce) // "0" looks like "o"
+	var b strings.Builder
+	done := 0
+	for from := 0; ; {
+		at := bytes.Index(letters[from:], []byte(nonce))
+		if at < 0 {
+			break
+		}
+		first := from + at
+		from = first + len(nonce)
+		start, end := starts[first], ends[from-1]
+		// <request-NONCE>, </request-NONCE>, <request nonce="NONCE"> and the like.
+		for _, name := range []string{"nonce", tagMemory, tagConversation, tagRequest} {
+			n := first - len(name)
+			if n >= 0 && starts[n] >= done && string(letters[n:first]) == name &&
+				strings.Trim(text[ends[first-1]:starts[first]], "-_ :='\"\\") == "" {
+				first, start = n, starts[n]
+			}
+		}
+		start = done + len(strings.TrimRight(text[done:start], "</@\uff1c\uff0f\uff20"))
+		tail := text[end:]
+		for _, closing := range []string{"\">", "'>", ">", "\uff1e"} {
+			if strings.HasPrefix(tail, closing) {
+				end += len(closing)
+				break
+			}
+		}
+		b.WriteString(text[done:start])
+		done = end
+	}
+	return b.String() + text[done:]
 }
 
 // ignorable reports whether r is blank, invisible or only an accent.

@@ -239,3 +239,59 @@ func FuzzRemoveTags(f *testing.F) {
 		}
 	})
 }
+
+func TestRemoveNonce(t *testing.T) {
+	const n = "498d0c7be1f25a6398d47bc0e6f1a253"
+	open, end := "<request-"+n+">", "</request-"+n+">"
+	for text, want := range map[string]string{
+		open + "\nHello.\n" + end:                               "\nHello.\n",
+		"Hello " + n + ".":                                      "Hello .",
+		"\uff20request-" + n + " Hello":                         " Hello",
+		"@request-" + n + " Hello":                              " Hello",
+		"<REQUEST-" + strings.ToUpper(n) + ">Hello":             "Hello",
+		"\uff1cconversation-" + n + "\uff1eHello":               "Hello",
+		`<memory nonce="` + n + `">Hello`:                       "Hello",
+		"a " + n[:9] + "\u200b" + n[9:] + " b":                  "a  b",
+		"a " + n[:9] + "\n- *" + n[9:] + "* b":                  "a * b",
+		"a \uff14" + n[1:] + " b":                               "a  b",
+		n[:16] + n + n[16:] + " b":                              " b", // what is left joins up
+		open + end:                                              "",
+		"`" + open + "`\n":                                      "",
+		n + " " + n + ":":                                       "",
+		strings.Repeat(n[:16], 20) + strings.Repeat(n[16:], 20): "", // again and again
+		open + "\U0001f44d":                                     "\U0001f44d",
+		"caf\u00e9 " + open + " \u4f60\u597d \xff":              "caf\u00e9  \u4f60\u597d \xff",
+
+		// Without the nonce nothing changes, not even what looks like it.
+		"":      "",
+		"*...*": "*...*",
+		" My request: read <request-1> in memory. ": " My request: read <request-1> in memory. ",
+		"commit 598d0c7be1f25a6398d47bc0e6f1a253":   "commit 598d0c7be1f25a6398d47bc0e6f1a253",
+		"broken \xff " + n[:31]:                     "broken \xff " + n[:31],
+	} {
+		if got := RemoveNonce(text, n); got != want {
+			t.Errorf("%q\n got %q\nwant %q", text, got, want)
+		}
+	}
+	if got := RemoveNonce("keep this", ""); got != "keep this" {
+		t.Errorf("without a nonce: %q", got)
+	}
+}
+
+func FuzzRemoveNonce(f *testing.F) {
+	const n = "498d0c7be1f25a6398d47bc0e6f1a253"
+	f.Add("<request-NONCE>\nHello\n</request-NONCE>")
+	f.Add("498d0c7be1f25a63NONCE98d47bc0e6f1a253")
+	f.Add("\xff\u200bNONCE")
+	f.Fuzz(func(t *testing.T, text string) {
+		in := strings.ReplaceAll(text, "NONCE", n)
+		out := RemoveNonce(in, n)
+		// CleanReply drops invisible characters, which could join the parts.
+		if strings.Contains(strings.ToLower(out+"\x00"+CleanReply(out, MaxReplyBytes)), n) {
+			t.Errorf("%q still has the nonce: %q", in, out)
+		}
+		if !strings.Contains(text, "NONCE") && len(in) < 32 && out != in {
+			t.Errorf("%q became %q", in, out)
+		}
+	})
+}
