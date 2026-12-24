@@ -276,6 +276,18 @@ func (s *Server) CLI(personID int64, args ...string) string {
 	return out
 }
 
+// Adopt lets the other methods use a channel that a Script created.
+func (s *Server) Adopt(channelID int64, name string) { s.channels[channelID] = name }
+
+// Script runs shell commands as the operator, with conch in the PATH, and returns
+// what they print. The error is that of the last command. It is for checking the
+// commands in a guide.
+func (s *Server) Script(commands string) (string, error) {
+	return s.run("/bin/sh", []string{
+		"CONCH_SERVER=" + s.URL(), "CONCH_TOKEN=" + s.operator, "PATH=" + s.bin + ":/usr/bin:/bin",
+	}, "-c", commands)
+}
+
 // run runs a program without any of this process's environment, which may hold
 // the settings of another Conch.
 func (s *Server) run(program string, env []string, args ...string) (string, error) {
@@ -436,6 +448,14 @@ func (s *Server) Grant(agentID, channelID int64, permissions ...string) {
 		kept = append(kept, grant{channelID, permissions})
 	}
 	m.Channels = kept
+	s.putManifest(agentID)
+}
+
+// Allow replaces an agent's capabilities. AddPrincipal gives it "messages.read"
+// and "messages.post".
+func (s *Server) Allow(agentID int64, capabilities ...string) {
+	s.t.Helper()
+	s.manifest[agentID].Capabilities = append([]string{}, capabilities...)
 	s.putManifest(agentID)
 }
 

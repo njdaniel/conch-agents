@@ -2,7 +2,7 @@
 
 A planned library for building AI agents that take part in [Conch](https://github.com/njdaniel/conch), the self-hosted chat and voice platform.
 
-**Status: early development.** Nothing is released. A client for a real Conch server exists (`transport/conch`), and is tested against a disposable real one. The first complete agent on a real Conch is the next part of Milestone 2. It is written in Go.
+**Status: early development.** Nothing is released. A client for a real Conch server exists (`transport/conch`), and is tested against a disposable real one. So is the first complete agent, `examples/reference`. It is written in Go.
 
 ## What it is for
 
@@ -42,14 +42,18 @@ go run ./examples/offline -ollama http://localhost:11434 -model llama3.1:8b -ask
 
 [examples/offline/main.go](examples/offline/main.go) shows each step of building an agent. Your own code goes in a `core.Agent`; the `runner` package decides when to call it, limits it and posts its answer. People can always send two fixed commands: `@agent model` says which model answers and where, and `@agent stop` ends earlier requests.
 
+To run an agent on your own Conch server, follow [Setting up the reference agent](docs/REFERENCE_AGENT.md).
+
 ## Documents
 
 - [Decisions](docs/DECISIONS.md): what the owner decided, and why
+- [Setting up the reference agent](docs/REFERENCE_AGENT.md): run an agent on your own Conch, limit it and stop it
 - [Architecture](docs/ARCHITECTURE.md): what exists, what would be shared, and who is responsible for what
 - [Security](docs/SECURITY.md): threat model and required controls
 - [Roadmap](docs/ROADMAP.md): milestones and issues
 - [Compatibility](docs/COMPATIBILITY.md): Conch versions, releases and rollback
 - [Go vs Python benchmark](docs/benchmarks/go-vs-python.md): what was measured before Go was chosen
+- [Reference agent's cost](docs/benchmarks/reference-agent.md): time, processor and memory use
 - [AGENTS.md](AGENTS.md): rules for contributors and coding agents
 
 ## Tracking

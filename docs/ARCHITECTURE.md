@@ -1,6 +1,6 @@
 # Architecture
 
-**Status: accepted on 2026-12-22.** The parts of Milestone 1 are built, except the optional Anthropic provider. The real Conch transport (Milestone 2) and everything later aren't. The owner's decisions are in [DECISIONS.md](DECISIONS.md).
+**Status: accepted on 2026-12-22.** The parts of Milestone 1 are built, except the optional Anthropic provider. So are the real Conch transport and the reference agent of Milestone 2. Its optional presence and cancel, and everything later, aren't. The owner's decisions are in [DECISIONS.md](DECISIONS.md).
 
 Sources are pinned: Conch at [`90e9dde`](https://github.com/njdaniel/conch/tree/90e9dde220b517eb9ecb58e323320be0ae1c2399) and Conch RPG at [`91dc2a3`](https://github.com/njdaniel/conch-rpg/tree/91dc2a3d370c9f20e16a6ccd2bfa79b7d0ce41e0), both read on 2026-12-21.
 

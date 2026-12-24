@@ -32,7 +32,7 @@ Conch Agents is a planned library for building AI agents that take part in Conch
 | `make check` | Everything CI requires: formatting, vet, import rules, staticcheck, govulncheck, tests with the race detector. Needs network for govulncheck |
 | `make test` | Tests only, with no network |
 | `make test-conch` | Downloads Conch at the commit in `CONCH_COMMIT` to `.conch/` and runs its fixture tests too |
-| `make test-live` | Builds that Conch and tests the client against disposable servers. See `livetest` |
+| `make test-live` | Builds that Conch and tests the client and the reference agent against disposable servers. See `livetest` |
 
 To read a fixture in a test, use `internal/conchsrc`. Development tools live in `tools/go.mod`, never in the main `go.mod`. If govulncheck reports the Go standard library, raise the `toolchain` line in both files.
 
