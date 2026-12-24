@@ -86,6 +86,9 @@ func guide(t *testing.T, p programs) {
 			t.Errorf("with %q, a credential was replaced without revoking one", old)
 		}
 	}
+	if _, err := try("old=2\n" + guideStep(t, "replace")); err == nil || strings.Contains(do(set+`conch admin credential list "$agent"`), "revoked") {
+		t.Errorf("without the agent's id, a credential was revoked, %v", err)
+	}
 	if after, err := os.ReadFile(token); err != nil || !bytes.Equal(before, after) {
 		t.Errorf("a step that failed changed the token, %v", err)
 	}
@@ -103,10 +106,13 @@ func guide(t *testing.T, p programs) {
 		}
 	}
 	number(t, old)
-	for line := range strings.Lines(do(set + "old=" + old + "\n" + guideStep(t, "replace"))) {
-		if strings.HasPrefix(line, old+" ") && !strings.Contains(line, "revoked") {
-			t.Errorf("the list doesn't say that the old one is revoked: %s", line)
-		}
+	revoked := false
+	list = do(set + "old=" + old + "\n" + guideStep(t, "replace"))
+	for line := range strings.Lines(list) {
+		revoked = revoked || strings.HasPrefix(line, old+" ") && strings.Contains(line, "revoked")
+	}
+	if !revoked {
+		t.Errorf("the list doesn't say that credential %s is revoked:\n%s", old, list)
 	}
 	a.exits(t, exitRefuse, core.TransportUnauthorized)
 	a = l.start(t)
