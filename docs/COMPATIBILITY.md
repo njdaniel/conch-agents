@@ -53,8 +53,12 @@ To repeat the Ollama test, run `CONCH_AGENTS_OLLAMA_MODEL=llama3.1:8b go test -c
 
 1. **Offline tests** use the in-memory fake and run on every change.
 2. **Fixture tests** check out Conch at the commit in [`CONCH_COMMIT`](../CONCH_COMMIT) and parse its golden files, including the mention table.
-3. **Live tests** build `conchd` at the pinned commit, start a disposable instance and run the reference agent against it.
-4. **A scheduled job** repeats 2 and 3 against Conch's `main` and reports failures without blocking work here.
+3. **Live tests** build `conchd` and `conch` at the pinned commit, start disposable servers and run the shared transport suite against them. The reference agent will be tested the same way (B3).
+4. **A scheduled job**, `conch-main.yml`, repeats 2 and 3 every day against Conch's `main`. It is separate from CI, so a failure is reported by GitHub but blocks nothing here.
+
+To run the live tests, use `make test-live`. It needs a POSIX shell, and network access to download Conch and its modules the first time. Each server listens on a free port of `127.0.0.1` and keeps its data in a new temporary directory. It gets none of your environment, so it can't find an installed Conch. The server is stopped and its directory deleted when the test process ends, even if that was killed. Only killing the small shell that watches over it, or a power cut, can leave a `conch-agents-live-*` directory behind.
+
+Two parts of the suite run only against the in-memory fake: guests, which Conch removed on 2026-10-30, and answers that get lost on the way.
 
 A new Conch field is ignored. A missing or changed field that the library needs is an error, never a guess. An unexpected refusal is reported and not worked around.
 

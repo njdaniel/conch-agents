@@ -24,11 +24,6 @@ import (
 // is a member of every channel.
 type Conch interface {
 	AddPrincipal(name string, kind core.Kind) int64
-	// AddGuest adds a person who may see only what is posted to one channel
-	// from now on.
-	AddGuest(channelID int64, name string) int64
-	// ConvertGuest makes a guest an ordinary person, who keeps their bound.
-	ConvertGuest(guestID int64)
 	AddChannel(name string) int64
 	RenameChannel(channelID int64, name string)
 	Join(channelID, principalID int64)
@@ -50,6 +45,18 @@ type Conch interface {
 	PostReply(channelID, authorID, rootID int64, text string) int64
 	Edit(messageID int64, text string)
 	Remove(messageID int64)
+}
+
+// GuestHost is a Conch that admits guests. Without it, Run skips the tests of
+// them, because Conch has had no guests since 2026-10-30. The limits that the
+// tests check still matter: records of earlier guests remain.
+type GuestHost interface {
+	Conch
+	// AddGuest adds a person who may see only what is posted to one channel
+	// from now on.
+	AddGuest(channelID int64, name string) int64
+	// ConvertGuest makes a guest an ordinary person, who keeps their bound.
+	ConvertGuest(guestID int64)
 }
 
 // ReplyLoser is a Conch that can also lose its answers, for example through a
@@ -76,7 +83,8 @@ func Run(t *testing.T, start func(*testing.T) Conch) {
 		{"pages", pages},
 		{"recent", recent},
 		{"edited and removed", editedAndRemoved},
-		{"members and guests", membersAndGuests},
+		{"members", members},
+		{"guests", guests},
 		{"converted guest", convertedGuest},
 		{"author who left", authorWhoLeft},
 		{"not a member", notAMember},
@@ -153,6 +161,16 @@ func (w *world) resolve(tr core.Transport, name string) core.Scope {
 		w.t.Fatalf("Resolve: %v", err)
 	}
 	return s
+}
+
+// guests skips the test if the server has none.
+func (w *world) guests() GuestHost {
+	w.t.Helper()
+	g, ok := w.conch.(GuestHost)
+	if !ok {
+		w.t.Skip("this server admits no guests")
+	}
+	return g
 }
 
 // post posts to the whole channel as alice.
@@ -403,24 +421,26 @@ func editedAndRemoved(t *testing.T, w *world) {
 	w.wantNewest("a reply")
 }
 
-func membersAndGuests(t *testing.T, w *world) {
-	root := w.post("before the guest")
-	guest := w.conch.AddGuest(w.channel, "visitor")
-	outsider := w.conch.AddPrincipal("outsider", core.KindHuman)
-	oldThread := w.conch.PostReply(w.channel, w.alice, root, "new reply in the old thread")
-	greeting := w.conch.Post(w.channel, guest, core.ChannelAudience, "hello")
-
-	members, err := w.agent.Members(ctx(t), w.scope)
+// members reads the member list by id.
+func (w *world) members() map[int64]core.Principal {
+	w.t.Helper()
+	list, err := w.agent.Members(ctx(w.t), w.scope)
 	if err != nil {
-		t.Fatal(err)
+		w.t.Fatal(err)
 	}
 	byID := map[int64]core.Principal{}
-	for _, m := range members {
+	for _, m := range list {
 		if _, twice := byID[m.ID]; twice {
-			t.Errorf("member %d is listed twice", m.ID)
+			w.t.Errorf("member %d is listed twice", m.ID)
 		}
 		byID[m.ID] = m
 	}
+	return byID
+}
+
+func members(t *testing.T, w *world) {
+	outsider := w.conch.AddPrincipal("outsider", core.KindHuman)
+	byID := w.members()
 	for id, kind := range map[int64]core.Kind{w.alice: core.KindHuman, w.bob: core.KindHuman, w.agentID: core.KindAgent, w.witnessID: core.KindAgent} {
 		if m := byID[id]; m.ID != id || m.Kind != kind || m.Name == "" || m.Guest || m.HistoryAfter != nil {
 			t.Errorf("member %d = %v, want an unlimited %v", id, m, kind)
@@ -429,7 +449,19 @@ func membersAndGuests(t *testing.T, w *world) {
 	if _, listed := byID[outsider]; listed {
 		t.Error("someone outside the channel is listed")
 	}
+	w.conch.Leave(w.channel, w.bob)
+	if _, listed := w.members()[w.bob]; listed {
+		t.Error("someone who left is listed")
+	}
+}
 
+func guests(t *testing.T, w *world) {
+	root := w.post("before the guest")
+	guest := w.guests().AddGuest(w.channel, "visitor")
+	oldThread := w.conch.PostReply(w.channel, w.alice, root, "new reply in the old thread")
+	greeting := w.conch.Post(w.channel, guest, core.ChannelAudience, "hello")
+
+	byID := w.members()
 	g := byID[guest]
 	if g.Kind != core.KindHuman || !g.Guest || g.HistoryAfter == nil || *g.HistoryAfter != root {
 		t.Fatalf("guest = %v, want one bounded at %d", g, root)
@@ -449,8 +481,8 @@ func membersAndGuests(t *testing.T, w *world) {
 // The bound outlasts the visit, so it applies to people who aren't guests.
 func convertedGuest(t *testing.T, w *world) {
 	root := w.post("before the guest")
-	guest := w.conch.AddGuest(w.channel, "visitor")
-	w.conch.ConvertGuest(guest)
+	guest := w.guests().AddGuest(w.channel, "visitor")
+	w.guests().ConvertGuest(guest)
 	greeting := w.get(w.conch.Post(w.channel, guest, core.ChannelAudience, "hello"))
 
 	members, err := w.agent.Members(ctx(t), w.scope)

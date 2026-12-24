@@ -2,7 +2,7 @@
 
 A planned library for building AI agents that take part in [Conch](https://github.com/njdaniel/conch), the self-hosted chat and voice platform.
 
-**Status: early development.** Nothing is released. A client for a real Conch server exists (`transport/conch`), but it has been tested only against a pretend server and Conch's own fixtures: tests with a real one are the next part of Milestone 2. It is written in Go.
+**Status: early development.** Nothing is released. A client for a real Conch server exists (`transport/conch`), and is tested against a disposable real one. The first complete agent on a real Conch is the next part of Milestone 2. It is written in Go.
 
 ## What it is for
 

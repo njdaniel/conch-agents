@@ -1,0 +1,44 @@
+name: Conch main
+
+# Tests this library against the newest Conch, to hear early about a change that
+# breaks it. It runs apart from CI, so a failure blocks nothing here. GitHub
+# notifies the person who last changed the schedule.
+on:
+  schedule:
+    - cron: "23 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read # it runs code that isn't pinned, though from the same owner
+
+concurrency:
+  group: conch-main
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          check-latest: true
+          cache: false # so that CI doesn't reuse what this job has built
+      - name: Find the newest Conch
+        shell: bash # with pipefail
+        run: |
+          commit=$(git ls-remote --exit-code https://github.com/njdaniel/conch.git refs/heads/main | cut -f1)
+          [[ $commit =~ ^[0-9a-f]{40}$ ]] # or this would test the pinned commit
+          echo "CONCH_REF=$commit" >> "$GITHUB_ENV"
+          echo "Conch main is at \`$commit\`" >> "$GITHUB_STEP_SUMMARY"
+      - name: Fixture tests
+        run: make test-conch
+      - name: Live tests
+        if: success() || failure()
+        run: make test-live
